@@ -1,6 +1,7 @@
 (() => {
-  const { Config, Utils, Storage, Exporter, MaskEditor } = window.SmartGansho;
+  const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor } = window.SmartGansho;
 
+  const initSet = Storage.loadInitialSettings();
   const state = {
     step: 1,
     stagedDocs: [],
@@ -12,7 +13,10 @@
     rotate: 0,
     filterMode: 'all',
     searchTerm: '',
-    graduationYm: Storage.loadInitialSettings(),
+    graduationYm: initSet.graduationYm,
+    saveMode: initSet.saveMode,
+    sessionVaultPassword: '',
+    vaultInfo: null,
     timerId: null,
     elapsed: 0,
     installPollId: null,
@@ -65,6 +69,9 @@
     const go2 = document.getElementById('btnGoStep2From1');
     go2.classList.toggle('hidden', state.reports.length === 0);
     go2.textContent = `確認画面へ進む（${state.reports.length}名） →`;
+
+    const resumeVault1 = document.getElementById('btnResumeVaultFrom1');
+    resumeVault1.classList.toggle('hidden', !(state.vaultInfo && state.vaultInfo.exists));
 
     const area = document.getElementById('stagingArea');
     area.classList.toggle('hidden', state.stagedDocs.length === 0);
@@ -228,10 +235,32 @@
     document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
   }
 
+  function renderSaveModePanel() {
+    document.querySelectorAll('input[name="saveMode"]').forEach((r) => {
+      r.checked = r.value === state.saveMode;
+    });
+    document.getElementById('mode1Panel').classList.toggle('hidden', state.saveMode !== 'mode1');
+    document.getElementById('mode2Panel').classList.toggle('hidden', state.saveMode !== 'mode2');
+
+    const pathEl = document.getElementById('vaultPathText');
+    const stEl = document.getElementById('vaultStatusText');
+    if (state.vaultInfo) {
+      pathEl.textContent = state.vaultInfo.path;
+      const autoNote = state.sessionVaultPassword ? ' / 自動暗号化保存 ON（合言葉セット済み）' : '';
+      stEl.textContent = state.vaultInfo.exists
+        ? `保存済みデータあり（${(state.vaultInfo.sizeBytes / 1024).toFixed(1)} KB / 更新: ${state.vaultInfo.updatedAt}）${autoNote}`
+        : `保存ファイルはまだありません${autoNote}`;
+    } else {
+      pathEl.textContent = '（start_windows.bat 等でローカルサーバーを起動すると使えます）';
+      stEl.textContent = 'サーバー未接続';
+    }
+  }
+
   function renderStep3() {
     const total = state.reports.length;
     const confirmed = state.reports.filter((r) => r.isConfirmed).length;
     document.getElementById('exportSummary').textContent = `登録 ${total}名（確認完了 ${confirmed}名）· 数式インジェクション対策済みで出力`;
+    renderSaveModePanel();
 
     const q = state.searchTerm.trim().toLowerCase();
     const list = state.reports.filter((r) => {
@@ -280,12 +309,167 @@
     if (state.step === 3) renderStep3();
   }
 
+  // --- パスワードモーダル共通ヘルパー ---
+  function askPassword({ title, desc, requireConfirm }) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById('vaultPassModal');
+      const input = document.getElementById('vaultPassInput');
+      const confWrap = document.getElementById('vaultPassConfirmWrap');
+      const confInput = document.getElementById('vaultPassConfirmInput');
+      const errEl = document.getElementById('vaultPassError');
+
+      document.getElementById('vaultPassTitle').textContent = title;
+      document.getElementById('vaultPassDesc').textContent = desc;
+      input.value = '';
+      confInput.value = '';
+      confWrap.classList.toggle('hidden', !requireConfirm);
+      errEl.classList.add('hidden');
+      modal.classList.add('open');
+      setTimeout(() => input.focus(), 50);
+
+      const cleanup = () => {
+        modal.classList.remove('open');
+        document.getElementById('btnVaultPassCancel').onclick = null;
+        document.getElementById('btnVaultPassSubmit').onclick = null;
+      };
+
+      document.getElementById('btnVaultPassCancel').onclick = () => {
+        cleanup();
+        resolve(null);
+      };
+
+      document.getElementById('btnVaultPassSubmit').onclick = () => {
+        const p1 = input.value;
+        if (!p1 || p1.length < 4) {
+          errEl.textContent = '4文字以上のパスワードを入力してください。';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        if (requireConfirm && p1 !== confInput.value) {
+          errEl.textContent = '確認用のパスワードが一致しません。';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        cleanup();
+        resolve(p1);
+      };
+    });
+  }
+
+  // --- 専用ローカル領域（第2位）連携 ---
+  async function refreshVaultInfo() {
+    try {
+      const res = await fetch(`${Config.API_BASE}/api/vault/info`);
+      if (!res.ok) return;
+      const info = await res.json();
+      state.vaultInfo = info;
+      if (info.expiredDeleted) {
+        showToast(`卒業時期（${info.graduationYm || state.graduationYm}）を越えていたため専用フォルダのデータを自動削除しました。`);
+      }
+      renderAll();
+    } catch {
+      state.vaultInfo = null;
+    }
+  }
+
+  async function saveToVault(password) {
+    const textOnly = state.reports.map((r) => ({ ...r, imageDataUrl: '' }));
+    const encryptedPayload = await CryptoVault.encryptData({ records: textOnly }, password);
+    const res = await fetch(`${Config.API_BASE}/api/vault/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ graduationYm: state.graduationYm, encryptedPayload }),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.detail || '保存エラー');
+    await refreshVaultInfo();
+    return json;
+  }
+
+  async function loadFromVaultFlow() {
+    try {
+      const res = await fetch(`${Config.API_BASE}/api/vault/load`);
+      const json = await res.json();
+      if (json.expiredDeleted) {
+        await refreshVaultInfo();
+        showToast('卒業時期を越えていたため保存ファイルは自動削除されました。');
+        return;
+      }
+      if (!json.exists) {
+        alert('専用ローカルフォルダに保存されたデータがありません。');
+        return;
+      }
+      const pass = await askPassword({
+        title: '専用フォルダから復元',
+        desc: '保存時に設定したパスワード（合言葉）を入力してください。',
+        requireConfirm: false,
+      });
+      if (!pass) return;
+
+      const dec = await CryptoVault.decryptData(json.data.encryptedPayload, pass);
+      const records = (dec.records || []).map((r) => Storage.recalcReport(r));
+      state.reports = records;
+      state.selectedReportId = records[0]?.id || null;
+      if (json.data.graduationYm) {
+        state.graduationYm = json.data.graduationYm;
+        document.getElementById('graduationYm').value = state.graduationYm;
+      }
+      state.sessionVaultPassword = pass;
+      Storage.saveTextReports(state.reports, state.graduationYm);
+      state.step = 2;
+      renderAll();
+      showToast(`専用フォルダから ${records.length}名分のデータを復元しました。`);
+    } catch (err) {
+      alert(`復元に失敗しました：\n${err.message}`);
+    }
+  }
+
+  let vaultSyncTimer = null;
   function persistReports() {
     const res = Storage.saveTextReports(state.reports, state.graduationYm);
     if (res.expiredDeleted) {
       state.reports = [];
       state.selectedReportId = null;
       showToast(`卒業時期（${state.graduationYm}）を経過したため保存データを自動削除しました。`);
+    }
+    if (state.saveMode === 'mode2' && state.sessionVaultPassword && state.vaultInfo) {
+      if (vaultSyncTimer) clearTimeout(vaultSyncTimer);
+      vaultSyncTimer = setTimeout(() => {
+        saveToVault(state.sessionVaultPassword).catch(() => {});
+      }, 600);
+    }
+  }
+
+  async function loadEncryptedUploadedFile(file) {
+    try {
+      const text = await file.text();
+      const wrapper = JSON.parse(text);
+      if (!wrapper.encryptedPayload) throw new Error('Smart願書の暗号化ファイル形式ではありません。');
+      if (wrapper.graduationYm && Storage.isGradExpired(wrapper.graduationYm)) {
+        alert(`このファイルは卒業時期（${wrapper.graduationYm}）を過ぎているため読み込めません。`);
+        return;
+      }
+      const pass = await askPassword({
+        title: '暗号化ファイルを読み込む',
+        desc: `「${file.name}」を保存したときのパスワードを入力してください。`,
+        requireConfirm: false,
+      });
+      if (!pass) return;
+
+      const dec = await CryptoVault.decryptData(wrapper.encryptedPayload, pass);
+      const records = (dec.records || []).map((r) => Storage.recalcReport(r));
+      state.reports = records;
+      state.selectedReportId = records[0]?.id || null;
+      if (wrapper.graduationYm) {
+        state.graduationYm = wrapper.graduationYm;
+        document.getElementById('graduationYm').value = state.graduationYm;
+      }
+      persistReports();
+      state.step = 2;
+      renderAll();
+      showToast(`暗号化ファイルから ${records.length}名分を読み込みました。`);
+    } catch (err) {
+      alert(`読み込みに失敗しました：\n${err.message}`);
     }
   }
 
@@ -604,7 +788,7 @@
       document.getElementById('btnInstallStart').disabled = false;
       document.getElementById('btnInstallLater').disabled = false;
       const errBox = document.getElementById('installErrorMsg');
-      errBox.textContent = `開始できませんでした: ${err.message}（start_windows.bat から開いているか確認してください）`;
+      errBox.textContent = `開始できませんでした: ${err.message}`;
       errBox.classList.remove('hidden');
     }
   };
@@ -632,6 +816,17 @@
     if (e.target.files.length) addImageFiles(e.target.files);
     e.target.value = '';
   };
+
+  const openEncryptedPicker = () => document.getElementById('resumeFileInput').click();
+  document.getElementById('btnResumeFile').onclick = openEncryptedPicker;
+  document.getElementById('btnImportEncrypted').onclick = openEncryptedPicker;
+  document.getElementById('resumeFileInput').onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) loadEncryptedUploadedFile(file);
+    e.target.value = '';
+  };
+  document.getElementById('btnResumeVaultFrom1').onclick = loadFromVaultFlow;
+
   const dz = document.getElementById('dropZone');
   dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
   dz.ondragleave = () => dz.classList.remove('dragover');
@@ -764,11 +959,82 @@
     renderAll();
   };
 
-  document.getElementById('graduationYm').onchange = (e) => {
+  // --- 保存方式（第1位 / 第2位）の切り替え＆ボタン ---
+  document.querySelectorAll('input[name="saveMode"]').forEach((radio) => {
+    radio.onchange = () => {
+      state.saveMode = radio.value;
+      Storage.setSaveMode(state.saveMode);
+      renderSaveModePanel();
+    };
+  });
+
+  document.getElementById('btnExportEncrypted').onclick = async () => {
+    if (!state.reports.length) { alert('保存する名簿データがありません。'); return; }
+    const pass = await askPassword({
+      title: '暗号化ファイル (.sgansho) を保存',
+      desc: 'このファイルを保護するためのパスワード（4文字以上）を決めてください。',
+      requireConfirm: true,
+    });
+    if (!pass) return;
+    try {
+      await Exporter.exportEncryptedFile(state.reports, state.graduationYm, pass);
+      showToast('暗号化名簿（.sgansho）をダウンロードしました。安全なフォルダへ移動してください。');
+    } catch (err) {
+      alert(`保存エラー：\n${err.message}`);
+    }
+  };
+
+  document.getElementById('btnVaultSaveNow').onclick = async () => {
+    if (!state.vaultInfo) {
+      alert('専用フォルダ保存を使うには start_windows.bat（または start_mac.command）からアプリを開いてください。');
+      return;
+    }
+    if (!state.reports.length) { alert('保存する名簿データがありません。'); return; }
+    const pass = await askPassword({
+      title: '専用ローカルフォルダへ暗号化保存',
+      desc: 'このPCの専用フォルダに暗号化して保存します。復元に使う合言葉（4文字以上）を入力してください。',
+      requireConfirm: true,
+    });
+    if (!pass) return;
+    try {
+      state.sessionVaultPassword = pass;
+      const res = await saveToVault(pass);
+      if (res.expiredDeleted) {
+        showToast('卒業時期が過去のため保存せず削除しました。');
+      } else {
+        showToast('専用ローカルフォルダへ暗号化保存しました（以降この画面を開いている間は自動更新されます）。');
+      }
+    } catch (err) {
+      alert(`保存に失敗しました：\n${err.message}`);
+    }
+  };
+
+  document.getElementById('btnVaultLoadNow').onclick = loadFromVaultFlow;
+
+  document.getElementById('btnVaultDeleteNow').onclick = async () => {
+    if (!state.vaultInfo) return;
+    if (!confirm('専用ローカルフォルダ内の暗号化ファイルを削除しますか？')) return;
+    try {
+      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' });
+      state.sessionVaultPassword = '';
+      await refreshVaultInfo();
+      showToast('専用ローカルフォルダのファイルを削除しました。');
+    } catch (err) {
+      alert(`削除に失敗しました: ${err.message}`);
+    }
+  };
+
+  document.getElementById('graduationYm').onchange = async (e) => {
     state.graduationYm = e.target.value;
     persistReports();
+    if (Storage.isGradExpired(state.graduationYm) && state.vaultInfo && state.vaultInfo.exists) {
+      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
+      await refreshVaultInfo();
+      showToast(`卒業時期（${state.graduationYm}）を過ぎているため専用フォルダのデータも自動削除しました。`);
+    }
     renderAll();
   };
+
   document.getElementById('searchInput').oninput = (e) => { state.searchTerm = e.target.value; renderStep3(); };
   document.querySelectorAll('.filter-btn').forEach((btn) => {
     btn.onclick = () => {
@@ -798,16 +1064,24 @@
   document.getElementById('btnPurgeOpen').onclick = openPurge;
   document.getElementById('btnPurgeStep3').onclick = openPurge;
   document.getElementById('btnCancelPurge').onclick = () => document.getElementById('purgeModal').classList.remove('open');
-  document.getElementById('btnConfirmPurge').onclick = () => {
+  document.getElementById('btnConfirmPurge').onclick = async () => {
+    const alsoVault = document.getElementById('chkPurgeVault').checked;
     state.stagedDocs = [];
     state.selectedStagedId = null;
     state.reports = [];
     state.selectedReportId = null;
+    state.sessionVaultPassword = '';
     Storage.clearAllReports();
+
+    if (alsoVault && state.vaultInfo) {
+      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
+      await refreshVaultInfo();
+    }
+
     document.getElementById('purgeModal').classList.remove('open');
     state.step = 1;
     renderAll();
-    showToast('すべての書類画像と生徒データを消去しました。');
+    showToast(alsoVault ? 'すべてのデータと専用ローカルフォルダのファイルを消去しました。' : 'ブラウザ内のすべてのデータを消去しました。');
   };
 
   // --- 初期化 ---
@@ -819,6 +1093,6 @@
     showToast(`卒業時期（${state.graduationYm}）を経過していたため保存データを自動削除しました。`);
   }
   renderAll();
-  // アプリ起動時にAIが入っているか確認し、無ければインストール確認を開く
   checkAiStatus(true);
+  refreshVaultInfo();
 })();
