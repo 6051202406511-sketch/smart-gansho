@@ -68,7 +68,6 @@ def find_ndlocr_command() -> Optional[list[str]]:
 
 
 def find_ollama_binary() -> Optional[str]:
-    """PC内にOllama本体が入っているか探す"""
     cmd = shutil.which("ollama")
     if cmd:
         return cmd
@@ -101,7 +100,6 @@ def get_ollama_models() -> tuple[bool, list[str]]:
 
 
 def ensure_ollama_running() -> tuple[bool, str]:
-    """Ollamaが停止していればバックグラウンドで起動を試みる"""
     ok, _ = get_ollama_models()
     if ok:
         return True, "起動済み"
@@ -131,7 +129,6 @@ def ensure_ollama_running() -> tuple[bool, str]:
 
 
 def start_install_task(target: str, model: str = "") -> None:
-    """画面から承認された後にバックグラウンドで自動インストールを実行する"""
     with INSTALL_LOCK:
         if INSTALL_STATE["running"]:
             raise HTTPException(status_code=409, detail="現在別のインストールを実行中です。")
@@ -250,19 +247,18 @@ def start_install_task(target: str, model: str = "") -> None:
                 raise ValueError(f"未対応のインストール対象です: {target}")
 
         except Exception as e:
-            _update_install_state(
-                running=False,
-                percent=0,
-                message="",
-                done=False,
-                error=str(e),
-            )
+            _update_install_state(running=False, percent=0, message="", done=False, error=str(e))
 
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _to_half_digits(s: str) -> str:
+    return s.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+
+
 def parse_text_to_structured(text: str) -> dict:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    norm_text = _to_half_digits(text)
+    lines = [line.strip() for line in norm_text.splitlines() if line.strip()]
 
     def find_after(patterns: list[str]) -> str:
         for line in lines:
@@ -312,16 +308,59 @@ def parse_text_to_structured(text: str) -> dict:
                     att["earlyLeaveCount"] = int(m_early.group(1))
         attendance[f"grade{g}"] = att
 
-    grades = []
-    aliases = {"保体": "保健体育", "技家": "技術・家庭", "英語": "外国語(英語)"}
-    for sub in SUBJECTS:
-        pat_name = re.escape(sub)
-        for short, full in aliases.items():
-            if full == sub:
-                pat_name = f"(?:{re.escape(sub)}|{re.escape(short)})"
-        m_g = re.search(rf"{pat_name}\s*[:：]?\s*([1-5])", text)
-        if m_g:
-            grades.append({"subject": sub, "grade1": None, "grade2": None, "grade3": int(m_g.group(1))})
+    # 1〜3年次の評定抽出
+    grade_map = {sub: {"subject": sub, "grade1": None, "grade2": None, "grade3": None} for sub in SUBJECTS}
+    aliases = {
+        "保健体育": ["保健体育", "保体", "体育"],
+        "技術・家庭": ["技術・家庭", "技家", "技術家庭"],
+        "外国語(英語)": ["外国語(英語)", "外国語", "英語"],
+    }
+
+    def sub_pattern(sub: str) -> str:
+        names = aliases.get(sub, [sub])
+        return "(?:" + "|".join(re.escape(n) for n in names) + ")"
+
+    # パターン1：同じ行に「国語 3 4 5」のように1〜3年の3学年が並んでいる表形式
+    for line in lines:
+        for sub in SUBJECTS:
+            pat = sub_pattern(sub)
+            m3 = re.search(rf"{pat}[^\d\n]{{0,12}}([1-5])[^\d\n]{{1,8}}([1-5])[^\d\n]{{1,8}}([1-5])", line)
+            if m3:
+                grade_map[sub]["grade1"] = int(m3.group(1))
+                grade_map[sub]["grade2"] = int(m3.group(2))
+                grade_map[sub]["grade3"] = int(m3.group(3))
+
+    # パターン2：「1年評定: 国語3 ...」「2年評定: ...」「3年評定: ...」のように学年ブロックに分かれている場合
+    current_grade = None
+    for line in lines:
+        if re.search(r"(?:1\s*年(?:次|生)?\s*評定|第\s*1\s*学年.*評定|1\s*年評定)", line):
+            current_grade = "grade1"
+        elif re.search(r"(?:2\s*年(?:次|生)?\s*評定|第\s*2\s*学年.*評定|2\s*年評定)", line):
+            current_grade = "grade2"
+        elif re.search(r"(?:3\s*年(?:次|生)?\s*評定|第\s*3\s*学年.*評定|3\s*年評定)", line):
+            current_grade = "grade3"
+
+        if current_grade:
+            for sub in SUBJECTS:
+                if grade_map[sub][current_grade] is None:
+                    pat = sub_pattern(sub)
+                    m_single = re.search(rf"{pat}\s*[:：]?\s*([1-5])", line)
+                    if m_single:
+                        grade_map[sub][current_grade] = int(m_single.group(1))
+
+    # パターン3：どの学年表記も見つからなかった場合のみ従来フォールバック（grade3に入れる）
+    has_any_grade = any(
+        any(v[g] is not None for g in ("grade1", "grade2", "grade3"))
+        for v in grade_map.values()
+    )
+    if not has_any_grade:
+        for sub in SUBJECTS:
+            pat = sub_pattern(sub)
+            m_g = re.search(rf"{pat}\s*[:：]?\s*([1-5])", norm_text)
+            if m_g:
+                grade_map[sub]["grade3"] = int(m_g.group(1))
+
+    grades = [v for v in grade_map.values() if any(v[g] is not None for g in ("grade1", "grade2", "grade3"))]
 
     return {
         "studentInfo": {
@@ -344,7 +383,7 @@ def parse_text_to_structured(text: str) -> dict:
 def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
     cmd_base = find_ndlocr_command()
     if not cmd_base:
-        raise HTTPException(status_code=503, detail="ndlocr-lite が未導入です。画面上部の「AI準備・導入」からインストールできます。")
+        raise HTTPException(status_code=503, detail="ndlocr-lite が未導入です。画面上部の「AI自動インストール」から導入できます。")
 
     safe_ext = ext if ext in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff") else ".png"
 
@@ -435,18 +474,19 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         "【重要な読み取りルール】\n"
         "1. 出欠の記録（第1学年・第2学年・第3学年）の欠席日数・遅刻・早退・理由を1学年ずつ正確に読み取り、"
         "attendance.grade1 / grade2 / grade3 に入れてください。\n"
-        "2. 各教科の評定は記載のある学年に1〜5の整数を入れてください（記載がない学年は null）。\n"
+        "2. 各教科の評定は「1年次（第1学年）→ grade1」「2年次（第2学年）→ grade2」「3年次（第3学年）→ grade3」に、"
+        "記載されている1〜5の整数をすべて漏れなく入れてください（3年だけでなく1年・2年の欄も必ず読み取ること。本当に未記載の学年のみ null）。\n"
         "3. 黒塗り（マスキング）された箇所や読めない箇所は空文字 \"\" にしてください。\n\n"
         "【出力JSON】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},'
         '"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
-        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],'
+        '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],'
         '"activities":{"clubActivity":"","studentCouncil":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のあるもののみ出力してください。"
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」の9教科すべてについて記載のある学年を出力してください。"
     )
 
     def post_chat(use_think_false: bool) -> requests.Response:
@@ -475,7 +515,7 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     del img_b64
 
     if res.status_code == 404:
-        raise HTTPException(status_code=404, detail=f"モデル「{model}」が未導入です。画面上部の「AI準備・導入」からインストールしてください。")
+        raise HTTPException(status_code=404, detail=f"モデル「{model}」が未導入です。画面上部の「AI自動インストール」から導入してください。")
     if res.status_code != 200:
         raise HTTPException(status_code=500, detail=f"Ollama エラー: {res.text[:300]}")
 
