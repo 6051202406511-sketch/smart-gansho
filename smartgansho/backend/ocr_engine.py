@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -25,9 +26,29 @@ SUBJECTS = [
     "外国語(英語)",
 ]
 
+INSTALL_LOCK = threading.Lock()
+INSTALL_STATE = {
+    "running": False,
+    "target": "",
+    "detail": "",
+    "percent": 0,
+    "message": "",
+    "done": False,
+    "error": "",
+}
+
+
+def get_install_state() -> dict:
+    with INSTALL_LOCK:
+        return dict(INSTALL_STATE)
+
+
+def _update_install_state(**kwargs) -> None:
+    with INSTALL_LOCK:
+        INSTALL_STATE.update(kwargs)
+
 
 def find_ndlocr_command() -> Optional[list[str]]:
-    """環境内の ndlocr-lite 実行コマンドを探索する"""
     cmd = shutil.which("ndlocr-lite")
     if cmd:
         return [cmd]
@@ -43,12 +64,32 @@ def find_ndlocr_command() -> Optional[list[str]]:
         ocr_py = Path(src_env) / "ocr.py"
         if ocr_py.exists():
             return [sys.executable, str(ocr_py)]
+    return None
 
+
+def find_ollama_binary() -> Optional[str]:
+    """PC内にOllama本体が入っているか探す"""
+    cmd = shutil.which("ollama")
+    if cmd:
+        return cmd
+
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        candidates = [
+            Path(local_app) / "Programs" / "Ollama" / "ollama.exe",
+            Path(r"C:\Program Files\Ollama\ollama.exe"),
+        ]
+        for c in candidates:
+            if c.exists():
+                return str(c)
+    else:
+        for p in ("/opt/homebrew/bin/ollama", "/usr/local/bin/ollama", "/Applications/Ollama.app/Contents/Resources/ollama"):
+            if Path(p).exists():
+                return p
     return None
 
 
 def get_ollama_models() -> tuple[bool, list[str]]:
-    """Ollamaが起動しているかと導入済みモデル一覧を取得する"""
     try:
         res = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)
         if res.status_code == 200:
@@ -59,11 +100,168 @@ def get_ollama_models() -> tuple[bool, list[str]]:
     return False, []
 
 
+def ensure_ollama_running() -> tuple[bool, str]:
+    """Ollamaが停止していればバックグラウンドで起動を試みる"""
+    ok, _ = get_ollama_models()
+    if ok:
+        return True, "起動済み"
+
+    exe = find_ollama_binary()
+    if not exe:
+        return False, "Ollama本体がインストールされていません"
+
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(
+            [exe, "serve"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+        import time
+
+        for _ in range(15):
+            time.sleep(0.5)
+            ok, _ = get_ollama_models()
+            if ok:
+                return True, "起動しました"
+        return False, "Ollamaの起動に時間がかかっています"
+    except Exception as e:
+        return False, f"Ollamaの起動に失敗しました: {e}"
+
+
+def start_install_task(target: str, model: str = "") -> None:
+    """画面から承認された後にバックグラウンドで自動インストールを実行する"""
+    with INSTALL_LOCK:
+        if INSTALL_STATE["running"]:
+            raise HTTPException(status_code=409, detail="現在別のインストールを実行中です。")
+        INSTALL_STATE.update(
+            {
+                "running": True,
+                "target": target,
+                "detail": model,
+                "percent": 5,
+                "message": "インストールの準備をしています...",
+                "done": False,
+                "error": "",
+            }
+        )
+
+    def worker():
+        try:
+            if target == "ollama_model":
+                if not model or not re.match(r"^[A-Za-z0-9._:/-]+$", model):
+                    raise ValueError("不正なモデル名が指定されました。")
+
+                _update_install_state(percent=8, message="Ollama の起動状態を確認しています...")
+                ok, msg = ensure_ollama_running()
+                if not ok:
+                    raise RuntimeError(msg)
+
+                _update_install_state(percent=10, message=f"{model} のダウンロードを開始しています...")
+                with requests.post(
+                    f"{OLLAMA_URL}/api/pull",
+                    json={"model": model, "stream": True},
+                    stream=True,
+                    timeout=(15, 1800),
+                ) as res:
+                    if res.status_code != 200:
+                        raise RuntimeError(f"Ollama ダウンロードエラー ({res.status_code}): {res.text[:200]}")
+
+                    for raw_line in res.iter_lines(decode_unicode=True):
+                        if not raw_line:
+                            continue
+                        try:
+                            data = json.loads(raw_line)
+                        except Exception:
+                            continue
+
+                        if data.get("error"):
+                            raise RuntimeError(str(data["error"]))
+
+                        status_text = data.get("status", "")
+                        total = data.get("total", 0) or 0
+                        completed = data.get("completed", 0) or 0
+
+                        if total > 0:
+                            pct = max(10, min(98, int(completed * 100 / total)))
+                            mb_done = completed / (1024 * 1024)
+                            mb_tot = total / (1024 * 1024)
+                            msg_text = f"ダウンロード中... {mb_done:.0f} MB / {mb_tot:.0f} MB（{pct}%）"
+                        else:
+                            pct = max(get_install_state()["percent"], 15)
+                            msg_text = status_text or "展開・検証しています..."
+
+                        _update_install_state(percent=pct, message=msg_text)
+
+                _update_install_state(
+                    running=False,
+                    percent=100,
+                    message=f"{model} のインストールが完了しました！",
+                    done=True,
+                    error="",
+                )
+
+            elif target == "ndlocr":
+                _update_install_state(percent=15, message="CPU用OCR（ndlocr-lite）をインストールしています...")
+                cmd = [sys.executable, "-m", "pip", "install", "ndlocr-lite"]
+                env = os.environ.copy()
+                env["PYTHONIOENCODING"] = "utf-8"
+
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env,
+                )
+                pct = 20
+                last_lines = []
+                if proc.stdout:
+                    for line in proc.stdout:
+                        clean = line.strip()
+                        if clean:
+                            last_lines.append(clean)
+                            last_lines = last_lines[-8:]
+                            pct = min(92, pct + 3)
+                            _update_install_state(
+                                percent=pct,
+                                message=f"インストール中... {clean[:65]}",
+                            )
+                rc = proc.wait()
+                if rc != 0:
+                    err_detail = " / ".join(last_lines[-3:]) or "pip install に失敗しました"
+                    raise RuntimeError(
+                        f"導入に失敗しました（Python 3.11〜3.13 が推奨です）: {err_detail[:250]}"
+                    )
+                if find_ndlocr_command() is None:
+                    raise RuntimeError("インストールは完了しましたが ndlocr-lite コマンドが見つかりません。")
+
+                _update_install_state(
+                    running=False,
+                    percent=100,
+                    message="CPU用OCR（NDLOCR-Lite）のインストールが完了しました！",
+                    done=True,
+                    error="",
+                )
+            else:
+                raise ValueError(f"未対応のインストール対象です: {target}")
+
+        except Exception as e:
+            _update_install_state(
+                running=False,
+                percent=0,
+                message="",
+                done=False,
+                error=str(e),
+            )
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
 def parse_text_to_structured(text: str) -> dict:
-    """
-    NDLOCR-Lite（CPU）等で読み取った全文テキストから
-    Smart願書用の項目データを簡易抽出する（確認画面で人が見直す前提）
-    """
     lines = [line.strip() for line in text.splitlines() if line.strip()]
 
     def find_after(patterns: list[str]) -> str:
@@ -80,7 +278,6 @@ def parse_text_to_structured(text: str) -> dict:
     raw_name = find_after([r"(?:氏\s*名|生徒氏名)[:：\s]+(.+)"])
     kana = find_after([r"(?:ふりがな|フリガナ)[:：\s]+(.+)"])
 
-    # "青葉 陽太（アオバ ヨウタ）" のような表記から氏名とフリガナを分離
     name = raw_name
     m_kana = re.match(r"^(.+?)[（(]([^）)]+)[）)]$", raw_name)
     if m_kana:
@@ -115,7 +312,6 @@ def parse_text_to_structured(text: str) -> dict:
                     att["earlyLeaveCount"] = int(m_early.group(1))
         attendance[f"grade{g}"] = att
 
-    # 3年評定の簡易抽出（例: "国語4 社会4 ..."）
     grades = []
     aliases = {"保体": "保健体育", "技家": "技術・家庭", "英語": "外国語(英語)"}
     for sub in SUBJECTS:
@@ -125,14 +321,7 @@ def parse_text_to_structured(text: str) -> dict:
                 pat_name = f"(?:{re.escape(sub)}|{re.escape(short)})"
         m_g = re.search(rf"{pat_name}\s*[:：]?\s*([1-5])", text)
         if m_g:
-            grades.append(
-                {
-                    "subject": sub,
-                    "grade1": None,
-                    "grade2": None,
-                    "grade3": int(m_g.group(1)),
-                }
-            )
+            grades.append({"subject": sub, "grade1": None, "grade2": None, "grade3": int(m_g.group(1))})
 
     return {
         "studentInfo": {
@@ -148,24 +337,17 @@ def parse_text_to_structured(text: str) -> dict:
         "activities": {"clubActivity": "", "studentCouncil": ""},
         "remarks": {"recommendationReason": reason, "comprehensiveNotes": ""},
         "uncertainFields": [],
-        "reviewAlerts": [
-            "NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"
-        ],
+        "reviewAlerts": ["NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"],
     }
 
 
 def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
-    """NDLOCR-Lite（CPU対応）を実行し、処理終了と同時に一時画像を自動削除する"""
     cmd_base = find_ndlocr_command()
     if not cmd_base:
-        raise HTTPException(
-            status_code=503,
-            detail="ndlocr-lite が見つかりません。'pip install ndlocr-lite' を実行してください。",
-        )
+        raise HTTPException(status_code=503, detail="ndlocr-lite が未導入です。画面上部の「AI準備・導入」からインストールできます。")
 
     safe_ext = ext if ext in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff") else ".png"
 
-    # with ブロックを抜けた瞬間に画像も出力テキストもOSから消滅する
     with tempfile.TemporaryDirectory(prefix="smartgansho_ocr_") as tmpdir:
         tmp_path = Path(tmpdir)
         img_path = tmp_path / f"input{safe_ext}"
@@ -189,31 +371,22 @@ def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
 
         if proc.returncode != 0:
             err_msg = (proc.stderr or proc.stdout or "不明なエラー").strip()
-            raise HTTPException(
-                status_code=500,
-                detail=f"NDLOCR-Lite 実行エラー: {err_msg[:400]}",
-            )
+            raise HTTPException(status_code=500, detail=f"NDLOCR-Lite 実行エラー: {err_msg[:400]}")
 
         txt_files = sorted(out_dir.rglob("*.txt"))
-        raw_text = (
-            "\n".join(
-                f.read_text(encoding="utf-8", errors="replace") for f in txt_files
-            ).strip()
-            if txt_files
-            else ""
-        )
+        raw_text = "\n".join(
+            f.read_text(encoding="utf-8", errors="replace") for f in txt_files
+        ).strip() if txt_files else ""
 
-    structured = parse_text_to_structured(raw_text)
     return {
         "engine_used": "ndlocr-lite (CPU)",
-        "structured": structured,
+        "structured": parse_text_to_structured(raw_text),
         "raw_text": raw_text,
         "server_image_deleted": True,
     }
 
 
 def _parse_json_with_repair(raw_text: str) -> dict:
-    """AIが出力したJSON文字列の前後の余計な文字や末尾カンマを修復してパースする"""
     cleaned = raw_text.strip()
     m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
     if m:
@@ -235,23 +408,15 @@ def _parse_json_with_repair(raw_text: str) -> dict:
 
 
 def run_ollama(image_bytes: bytes, model: str) -> dict:
-    """Ollama Visionモデルを実行（画像はメモリ上のみで処理し、ディスク保存しない）"""
     ok, models = get_ollama_models()
     if not ok:
-        raise HTTPException(
-            status_code=503,
-            detail="Ollama に接続できません。Ollama が起動しているか確認してください。",
-        )
+        ok_start, msg = ensure_ollama_running()
+        if not ok_start:
+            raise HTTPException(status_code=503, detail=msg)
+        ok, models = get_ollama_models()
 
     if not model:
-        preferred = (
-            "qwen3-vl:2b-instruct",
-            "qwen2.5vl:3b",
-            "qwen3-vl",
-            "qwen2.5vl",
-            "glm-ocr",
-            "gemma",
-        )
+        preferred = ("qwen3-vl:2b-instruct", "qwen2.5vl:3b", "qwen3-vl", "qwen2.5vl", "glm-ocr", "gemma")
         for pref in preferred:
             matched = [m for m in models if pref in m.lower()]
             if matched:
@@ -261,10 +426,7 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
             model = models[0]
 
     if not model:
-        raise HTTPException(
-            status_code=400,
-            detail="Ollama にモデルが入っていません（例: ollama pull qwen3-vl:2b-instruct）。",
-        )
+        raise HTTPException(status_code=400, detail="Ollama にモデルが入っていません。画面から自動インストールしてください。")
 
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
@@ -312,6 +474,8 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
 
     del img_b64
 
+    if res.status_code == 404:
+        raise HTTPException(status_code=404, detail=f"モデル「{model}」が未導入です。画面上部の「AI準備・導入」からインストールしてください。")
     if res.status_code != 200:
         raise HTTPException(status_code=500, detail=f"Ollama エラー: {res.text[:300]}")
 
