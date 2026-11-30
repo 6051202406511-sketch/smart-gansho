@@ -1,9 +1,13 @@
 import argparse
+import json
+import os
+import re
 import socket
 import sys
 import threading
 import time
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -36,7 +40,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -49,6 +53,55 @@ if (FRONTEND_DIR / "js").exists():
 class InstallRequest(BaseModel):
     target: str
     model: str = ""
+
+
+class VaultSaveRequest(BaseModel):
+    graduationYm: str
+    encryptedPayload: dict
+
+
+def get_safe_vault_dir() -> Path:
+    """OneDrive同期外・他ユーザー不可視・GitHubフォルダ外の安全な保存場所を返す"""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    return base / "SmartGansho" / "data"
+
+
+def get_vault_file_path() -> Path:
+    return get_safe_vault_dir() / "vault.sgansho"
+
+
+def is_grad_expired(ym: str) -> bool:
+    m = re.match(r"^(\d{4})-(\d{2})$", (ym or "").strip())
+    if not m:
+        return False
+    year, month = int(m.group(1)), int(m.group(2))
+    exp = datetime(year + 1, 1, 1, 0, 0, 0) if month == 12 else datetime(year, month + 1, 1, 0, 0, 0)
+    return datetime.now() >= exp
+
+
+def check_and_purge_expired_vault() -> tuple[bool, dict]:
+    """保存されたファイルが卒業時期を越えていたら自動削除する"""
+    vpath = get_vault_file_path()
+    if not vpath.exists():
+        return False, {}
+    try:
+        data = json.loads(vpath.read_text(encoding="utf-8"))
+    except Exception:
+        return False, {}
+
+    ym = str(data.get("graduationYm", ""))
+    if is_grad_expired(ym):
+        try:
+            vpath.unlink()
+        except Exception:
+            pass
+        return True, {"expiredYm": ym}
+    return False, data
 
 
 def get_lan_ip() -> str:
@@ -102,6 +155,68 @@ def api_install(req: InstallRequest):
 @app.get("/api/install/status")
 def api_install_status():
     return get_install_state()
+
+
+@app.get("/api/vault/info")
+def api_vault_info():
+    expired, data = check_and_purge_expired_vault()
+    vpath = get_vault_file_path()
+    exists = vpath.exists()
+    stat = vpath.stat() if exists else None
+    return {
+        "path": str(vpath),
+        "exists": exists,
+        "sizeBytes": stat.st_size if stat else 0,
+        "updatedAt": data.get("updatedAt", "") if exists else "",
+        "graduationYm": data.get("graduationYm", "") if exists else "",
+        "expiredDeleted": expired,
+    }
+
+
+@app.post("/api/vault/save")
+def api_vault_save(req: VaultSaveRequest):
+    vpath = get_vault_file_path()
+    if is_grad_expired(req.graduationYm):
+        if vpath.exists():
+            try:
+                vpath.unlink()
+            except Exception:
+                pass
+        return {"saved": False, "expiredDeleted": True, "path": str(vpath)}
+
+    vdir = get_safe_vault_dir()
+    vdir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "format": "smart_gansho_vault_v1",
+        "graduationYm": req.graduationYm,
+        "updatedAt": datetime.now().isoformat(timespec="seconds"),
+        "encryptedPayload": req.encryptedPayload,
+    }
+    tmp_path = vdir / "vault.sgansho.tmp"
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp_path.replace(vpath)
+    return {"saved": True, "expiredDeleted": False, "path": str(vpath), "updatedAt": payload["updatedAt"]}
+
+
+@app.get("/api/vault/load")
+def api_vault_load():
+    expired, data = check_and_purge_expired_vault()
+    if expired:
+        return {"exists": False, "expiredDeleted": True}
+    vpath = get_vault_file_path()
+    if not vpath.exists():
+        return {"exists": False, "expiredDeleted": False}
+    return {"exists": True, "expiredDeleted": False, "data": data}
+
+
+@app.delete("/api/vault")
+def api_vault_delete():
+    vpath = get_vault_file_path()
+    deleted = False
+    if vpath.exists():
+        vpath.unlink()
+        deleted = True
+    return {"deleted": deleted, "path": str(vpath)}
 
 
 @app.post("/api/ocr")
