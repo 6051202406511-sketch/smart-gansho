@@ -605,12 +605,12 @@
 
 【重要な読み取りルール】
 1. 出欠の記録（第1学年・第2学年・第3学年）に書かれている「欠席日数」「遅刻」「早退」「理由」の数値を必ず1学年ずつ正確に読み取り、attendance.grade1 / grade2 / grade3 に入れてください。
-2. 各教科の評定は記載のある学年（grade1 / grade2 / grade3）に1〜5の整数を入れてください（第3学年のみならgrade3に入れ、他はnull）。
+2. 各教科の評定は「1年次（第1学年）→ grade1」「2年次（第2学年）→ grade2」「3年次（第3学年）→ grade3」に、記載されている1〜5の整数をすべて漏れなく入れてください（3年だけでなく1年・2年の欄も必ず読み取ること。未記載の学年のみ null）。
 3. 特別活動・部活動・資格等は activities、志望理由・総合所見は remarks に入れてください。
 
 【出力JSON】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"activities":{"clubActivity":"","studentCouncil":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"uncertainFields":[],"reviewAlerts":[]}
-※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のあるもののみ。JSON以外は絶対に出力しないでください。`;
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],"activities":{"clubActivity":"","studentCouncil":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"uncertainFields":[],"reviewAlerts":[]}
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」の9教科すべてについて記載のある学年を出力してください。JSON以外は絶対に出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
@@ -693,16 +693,46 @@
     };
   }
 
+  function findGradeEntry(gradesRaw, sub) {
+    if (!gradesRaw) return null;
+    const aliasMap = {
+      '保健体育': ['保健体育', '保体', '体育'],
+      '技術・家庭': ['技術・家庭', '技家', '技術家庭', '技術'],
+      '外国語(英語)': ['外国語(英語)', '外国語', '英語'],
+    };
+    const candidates = aliasMap[sub] || [sub, sub.slice(0, 2)];
+
+    if (Array.isArray(gradesRaw)) {
+      return gradesRaw.find((g) => {
+        const s = String(g?.subject ?? g?.['教科'] ?? '');
+        return candidates.some((c) => s === c || s.includes(c));
+      }) || null;
+    }
+    if (typeof gradesRaw === 'object') {
+      for (const [k, v] of Object.entries(gradesRaw)) {
+        if (candidates.some((c) => k === c || k.includes(c))) return v;
+      }
+    }
+    return null;
+  }
+
   function normalizeReport(raw, doc, imgUrl, fallbackMsg) {
     const attSource = raw?.attendance || raw?.出欠 || raw?.出欠の記録;
+    const gradesSource = raw?.grades || raw?.評定 || raw?.各教科の学習の記録;
     const grades = Config.SUBJECTS.map((sub) => {
-      const f = Array.isArray(raw?.grades) ? raw.grades.find((g) => g?.subject && (g.subject === sub || g.subject.includes(sub.slice(0, 2)))) : null;
+      const f = findGradeEntry(gradesSource, sub);
       const toG = (v) => {
         if (v === null || v === undefined || v === '') return null;
-        const n = Number(v);
-        return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n) : null;
+        const half = String(v).replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+        const m = half.match(/[1-5]/);
+        return m ? Number(m[0]) : null;
       };
-      return { subject: sub, grade1: toG(f?.grade1), grade2: toG(f?.grade2), grade3: toG(f?.grade3) };
+      return {
+        subject: sub,
+        grade1: toG(f?.grade1 ?? f?.year1 ?? f?.['1年'] ?? f?.['第1学年'] ?? f?.['1']),
+        grade2: toG(f?.grade2 ?? f?.year2 ?? f?.['2年'] ?? f?.['第2学年'] ?? f?.['2']),
+        grade3: toG(f?.grade3 ?? f?.year3 ?? f?.['3年'] ?? f?.['第3学年'] ?? f?.['3']),
+      };
     });
     const alerts = Array.isArray(raw?.reviewAlerts) ? [...raw.reviewAlerts] : [];
     if (fallbackMsg) alerts.unshift(`手入力確認モードで開きました（理由: ${fallbackMsg}）`);
@@ -948,16 +978,25 @@
   document.getElementById('btnZoomReset').onclick = () => { state.zoom = 1; state.rotate = 0; renderStep2(); };
   document.getElementById('btnRotate').onclick = () => { state.rotate = (state.rotate + 90) % 360; renderStep2(); };
 
-  document.getElementById('btnConfirmReport').onclick = () => {
+  const handleConfirmReport = () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (!rep) return;
     rep.isConfirmed = true;
     persistReports();
     const next = state.reports.find((r) => !r.isConfirmed);
-    if (next) { state.selectedReportId = next.id; showToast('確認完了として保存しました。次の生徒を表示します。'); }
-    else { state.step = 3; showToast('全員の確認が完了しました。名簿を出力できます。'); }
+    if (next) {
+      state.selectedReportId = next.id;
+      showToast('確認完了として保存しました。次の生徒を表示します。');
+    } else {
+      state.step = 3;
+      showToast('全員の確認が完了しました。名簿を出力できます。');
+    }
     renderAll();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  document.getElementById('btnConfirmReport').onclick = handleConfirmReport;
+  const btnBottom = document.getElementById('btnConfirmReportBottom');
+  if (btnBottom) btnBottom.onclick = handleConfirmReport;
 
   // --- 保存方式（第1位 / 第2位）の切り替え＆ボタン ---
   document.querySelectorAll('input[name="saveMode"]').forEach((radio) => {
