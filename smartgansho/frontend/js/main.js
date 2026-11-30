@@ -15,13 +15,15 @@
     graduationYm: Storage.loadInitialSettings(),
     timerId: null,
     elapsed: 0,
+    installPollId: null,
+    serverInfo: null,
   };
 
   function showToast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.add('show');
-    setTimeout(() => el.classList.remove('show'), 4000);
+    setTimeout(() => el.classList.remove('show'), 4500);
   }
 
   function renderHeader() {
@@ -287,6 +289,103 @@
     }
   }
 
+  // --- AI状態確認 ＆ 自動インストールUI ---
+  async function checkAiStatus(autoPromptIfMissing = false) {
+    const st = document.getElementById('ollamaStatusText');
+    const model = document.getElementById('ollamaModelSelect').value;
+    st.textContent = '確認中...';
+    try {
+      const srvRes = await fetch(`${Config.API_BASE}/api/status`);
+      if (srvRes.ok) {
+        const srv = await srvRes.json();
+        state.serverInfo = srv;
+        const parts = [];
+        const hasOllamaModel = srv.ollama_available && (srv.ollama_models || []).some((m) => m.startsWith(model));
+
+        if (srv.ndlocr_available) parts.push('NDLOCR-Lite(CPU): OK');
+        if (srv.ollama_available) {
+          parts.push(hasOllamaModel ? `Ollama: OK (${model})` : `Ollama起動中 (${model}未導入)`);
+        } else if (srv.ollama_installed) {
+          parts.push('Ollama停止中');
+        }
+
+        st.textContent = parts.length ? `✓ ${parts.join(' / ')}` : '⚠ 読み取り用AIが未導入です';
+
+        if (autoPromptIfMissing && !srv.ndlocr_available && !hasOllamaModel) {
+          openInstallModal();
+        }
+        return;
+      }
+    } catch {}
+
+    state.serverInfo = null;
+    try {
+      const r = await fetch('http://localhost:11434/api/tags');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      const has = (d.models || []).some((m) => m.name.startsWith(model));
+      st.textContent = has ? `✓ Ollama直接接続OK (${model})` : `⚠ Ollama接続OKだが「${model}」未取得`;
+    } catch {
+      st.textContent = '✕ 未接続（start_windows.bat から開くと自動導入できます）';
+    }
+  }
+
+  function openInstallModal() {
+    const model = document.getElementById('ollamaModelSelect').value;
+    const srv = state.serverInfo;
+    document.getElementById('installOllamaLabel').textContent = `Ollama 用AIモデル（${model}）をインストール`;
+    const noteEl = document.getElementById('installOllamaNote');
+    const radioOllama = document.querySelector('input[name="installTarget"][value="ollama_model"]');
+    const radioNdlocr = document.querySelector('input[name="installTarget"][value="ndlocr"]');
+
+    if (srv && !srv.ollama_installed) {
+      noteEl.textContent = '※ このPCにはOllama本体が無いため、下の「CPU用OCR（NDLOCR-Lite）」がおすすめです。';
+      radioNdlocr.checked = true;
+    } else if (srv && srv.ollama_installed && !srv.ollama_available) {
+      noteEl.textContent = '※ 「はい、インストールする」を押すと Ollama を自動起動してからモデルを入れます。';
+      radioOllama.checked = true;
+    } else {
+      noteEl.textContent = '';
+      radioOllama.checked = true;
+    }
+
+    document.getElementById('installProgressArea').classList.add('hidden');
+    document.getElementById('installErrorMsg').classList.add('hidden');
+    document.getElementById('btnInstallStart').disabled = false;
+    document.getElementById('btnInstallLater').disabled = false;
+    document.getElementById('installModal').classList.add('open');
+  }
+
+  function pollInstallStatus() {
+    if (state.installPollId) clearInterval(state.installPollId);
+    state.installPollId = setInterval(async () => {
+      try {
+        const res = await fetch(`${Config.API_BASE}/api/install/status`);
+        const st = await res.json();
+        document.getElementById('installBar').style.width = `${st.percent || 5}%`;
+        document.getElementById('installStatusMsg').textContent = st.message || '処理中...';
+
+        if (!st.running) {
+          clearInterval(state.installPollId);
+          state.installPollId = null;
+          document.getElementById('btnInstallStart').disabled = false;
+          document.getElementById('btnInstallLater').disabled = false;
+
+          if (st.done) {
+            document.getElementById('installModal').classList.remove('open');
+            showToast(st.message || 'インストールが完了しました！');
+            await checkAiStatus(false);
+          } else if (st.error) {
+            const errBox = document.getElementById('installErrorMsg');
+            errBox.textContent = `エラー: ${st.error}`;
+            errBox.classList.remove('hidden');
+          }
+        }
+      } catch {}
+    }, 1000);
+  }
+
+  // --- AI OCR 実行ロジック ---
   function parseJsonWithRepair(rawText) {
     const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
     try { return JSON.parse(cleaned); } catch {}
@@ -347,7 +446,7 @@
       const txt = await res.text().catch(() => '');
       if (txt.toLowerCase().includes('thinking')) res = await doFetch(false);
     }
-    if (!res.ok) throw new Error(res.status === 403 ? 'アクセス拒否(403): OLLAMA_ORIGINS=* または start_windows.bat から起動してください' : `Ollamaエラー(${res.status})`);
+    if (!res.ok) throw new Error(res.status === 403 ? 'アクセス拒否(403)' : `Ollamaエラー(${res.status})`);
     const json = await res.json();
     const content = (json?.message?.content || '').trim() || (json?.message?.thinking || '').trim();
     if (!content) throw new Error('Ollamaから空の応答が返されました');
@@ -371,18 +470,13 @@
     const mode = document.getElementById('aiEngineSelect').value;
     const model = document.getElementById('ollamaModelSelect').value;
 
-    if (mode === 'direct_ollama') {
-      return await callDirectOllama(base64Url, model);
-    }
-    if (mode === 'server_ndlocr' || mode === 'server_ollama') {
-      return await callBackendServer(base64Url, mode, model);
-    }
+    if (mode === 'direct_ollama') return await callDirectOllama(base64Url, model);
+    if (mode === 'server_ndlocr' || mode === 'server_ollama') return await callBackendServer(base64Url, mode, model);
+
     try {
       return await callBackendServer(base64Url, 'auto', model);
     } catch (serverErr) {
-      if (serverErr.name === 'TypeError') {
-        return await callDirectOllama(base64Url, model);
-      }
+      if (serverErr.name === 'TypeError') return await callDirectOllama(base64Url, model);
       throw serverErr;
     }
   }
@@ -482,33 +576,36 @@
   document.getElementById('btnGoStep2From1').onclick = () => { state.step = 2; renderAll(); };
   document.getElementById('btnGoStep3From2').onclick = () => { state.step = 3; renderAll(); };
 
-  document.getElementById('btnCheckOllama').onclick = async () => {
-    const st = document.getElementById('ollamaStatusText');
+  document.getElementById('btnCheckOllama').onclick = () => checkAiStatus(false);
+  document.getElementById('btnOpenInstallModal').onclick = () => openInstallModal();
+  document.getElementById('btnInstallLater').onclick = () => document.getElementById('installModal').classList.remove('open');
+
+  document.getElementById('btnInstallStart').onclick = async () => {
+    const target = document.querySelector('input[name="installTarget"]:checked').value;
     const model = document.getElementById('ollamaModelSelect').value;
-    st.textContent = '確認中...';
-    try {
-      const srvRes = await fetch(`${Config.API_BASE}/api/status`);
-      if (srvRes.ok) {
-        const srv = await srvRes.json();
-        const parts = [];
-        if (srv.ndlocr_available) parts.push('NDLOCR-Lite(CPU): OK');
-        if (srv.ollama_available) {
-          const has = (srv.ollama_models || []).some((m) => m.startsWith(model));
-          parts.push(has ? `Ollama: OK (${model})` : `Ollama接続OK (${model}未取得)`);
-        }
-        st.textContent = parts.length ? `✓ サーバー接続 (${parts.join(' / ')})` : '⚠ サーバー起動中（OCR未導入）';
-        return;
-      }
-    } catch {}
+
+    document.getElementById('installErrorMsg').classList.add('hidden');
+    document.getElementById('installProgressArea').classList.remove('hidden');
+    document.getElementById('installBar').style.width = '5%';
+    document.getElementById('installStatusMsg').textContent = 'インストールを開始しています...';
+    document.getElementById('btnInstallStart').disabled = true;
+    document.getElementById('btnInstallLater').disabled = true;
 
     try {
-      const r = await fetch('http://localhost:11434/api/tags');
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      const has = (d.models || []).some((m) => m.name.startsWith(model));
-      st.textContent = has ? `✓ Ollama直接接続OK (${model})` : `⚠ Ollama接続OKだが「${model}」未取得`;
-    } catch {
-      st.textContent = '✕ 未接続（start_windows.bat または Ollama起動を確認）';
+      const res = await fetch(`${Config.API_BASE}/api/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target, model }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || `エラー (${res.status})`);
+      pollInstallStatus();
+    } catch (err) {
+      document.getElementById('btnInstallStart').disabled = false;
+      document.getElementById('btnInstallLater').disabled = false;
+      const errBox = document.getElementById('installErrorMsg');
+      errBox.textContent = `開始できませんでした: ${err.message}（start_windows.bat から開いているか確認してください）`;
+      errBox.classList.remove('hidden');
     }
   };
 
@@ -722,4 +819,6 @@
     showToast(`卒業時期（${state.graduationYm}）を経過していたため保存データを自動削除しました。`);
   }
   renderAll();
+  // アプリ起動時にAIが入っているか確認し、無ければインストール確認を開く
+  checkAiStatus(true);
 })();
