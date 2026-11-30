@@ -84,22 +84,24 @@ window.SmartGansho.MaskEditor = (() => {
     ];
     return samples.map((s, idx) => {
       const cv = document.createElement('canvas');
-      cv.width = 760; cv.height = 520;
+      cv.width = 760; cv.height = 560;
       const ctx = cv.getContext('2d');
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 520);
-      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 712, 472);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 560);
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 712, 512);
       ctx.fillStyle = '#0f172a'; ctx.font = 'bold 22px sans-serif';
-      ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 68);
-      ctx.font = '18px sans-serif';
-      ctx.fillText(`受検番号: ${s.no}`, 48, 120);
-      ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 160);
-      ctx.fillText(`生年月日: ${s.birth}`, 48, 200);
-      ctx.fillText(`出身中学校: ${s.school}`, 48, 240);
-      ctx.fillText('第1学年 欠席日数 0 / 遅刻 1', 48, 285);
-      ctx.fillText('第2学年 欠席日数 2 / 遅刻 0', 48, 315);
-      ctx.fillText('第3学年 欠席日数 1 / 遅刻 0', 48, 345);
-      ctx.fillText('3年評定: 国語4 社会4 数学5 理科4 音楽3 美術4 保体4 技家4 英語5', 48, 390);
-      ctx.fillText(`志望理由: ${s.reason}`, 48, 435);
+      ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 66);
+      ctx.font = '17px sans-serif';
+      ctx.fillText(`受検番号: ${s.no}`, 48, 114);
+      ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 150);
+      ctx.fillText(`生年月日: ${s.birth}`, 48, 186);
+      ctx.fillText(`出身中学校: ${s.school}`, 48, 222);
+      ctx.fillText('第1学年 欠席日数 0 / 遅刻 1', 48, 266);
+      ctx.fillText('第2学年 欠席日数 2 / 遅刻 0', 48, 296);
+      ctx.fillText('第3学年 欠席日数 1 / 遅刻 0', 48, 326);
+      ctx.fillText('1年評定: 国語3 社会4 数学4 理科4 音楽3 美術3 保体4 技家4 英語4', 48, 375);
+      ctx.fillText('2年評定: 国語4 社会4 数学4 理科4 音楽4 美術4 保体4 技家4 英語4', 48, 407);
+      ctx.fillText('3年評定: 国語4 社会4 数学5 理科4 音楽3 美術4 保体4 技家4 英語5', 48, 439);
+      ctx.fillText(`志望理由: ${s.reason}`, 48, 490);
       return {
         id: `smp-${Date.now()}-${idx}`,
         fileName: s.fileName,
