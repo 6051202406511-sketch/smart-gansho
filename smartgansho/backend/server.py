@@ -10,6 +10,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 BACKEND_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BACKEND_DIR.parent / "frontend"
@@ -17,7 +18,16 @@ FRONTEND_DIR = BACKEND_DIR.parent / "frontend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from ocr_engine import find_ndlocr_command, get_ollama_models, run_ndlocr, run_ollama
+from ocr_engine import (
+    ensure_ollama_running,
+    find_ndlocr_command,
+    find_ollama_binary,
+    get_install_state,
+    get_ollama_models,
+    run_ndlocr,
+    run_ollama,
+    start_install_task,
+)
 
 IS_LAN_MODE = False
 app = FastAPI(title="Smart 願書 ローカルOCRサーバー")
@@ -36,8 +46,12 @@ if (FRONTEND_DIR / "js").exists():
     app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="js")
 
 
+class InstallRequest(BaseModel):
+    target: str
+    model: str = ""
+
+
 def get_lan_ip() -> str:
-    """他のPCから接続するための自PCのIPアドレスを取得する"""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
@@ -51,7 +65,6 @@ def get_lan_ip() -> str:
 
 @app.get("/")
 def serve_index():
-    """トップ画面（frontend/index.html）を配信する"""
     index_path = FRONTEND_DIR / "index.html"
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="frontend/index.html が見つかりません。")
@@ -60,15 +73,35 @@ def serve_index():
 
 @app.get("/api/status")
 def api_status():
-    """利用可能なOCRエンジン（NDLOCR-Lite / Ollama）の状態を返す"""
     ollama_ok, ollama_models = get_ollama_models()
     return {
         "status": "ok",
         "lan_mode": IS_LAN_MODE,
         "ndlocr_available": find_ndlocr_command() is not None,
+        "ollama_installed": find_ollama_binary() is not None or ollama_ok,
         "ollama_available": ollama_ok,
         "ollama_models": ollama_models,
+        "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
     }
+
+
+@app.post("/api/ollama/start")
+def api_ollama_start():
+    ok, msg = ensure_ollama_running()
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg}
+
+
+@app.post("/api/install")
+def api_install(req: InstallRequest):
+    start_install_task(req.target, req.model)
+    return {"started": True}
+
+
+@app.get("/api/install/status")
+def api_install_status():
+    return get_install_state()
 
 
 @app.post("/api/ocr")
@@ -77,7 +110,6 @@ def api_ocr(
     engine: str = Form("auto"),
     ollama_model: str = Form(""),
 ):
-    """画像を受け取りローカルAIでOCRを実行したあと、画像メモリを即時破棄する"""
     started = time.perf_counter()
     image_bytes = file.file.read()
     if not image_bytes:
@@ -102,7 +134,7 @@ def api_ocr(
             del image_bytes
             raise HTTPException(
                 status_code=503,
-                detail="利用可能なOCRエンジンがありません。ndlocr-lite または Ollama を導入してください。",
+                detail="利用可能なAIがまだ入っていません。画面の案内から自動インストールしてください。",
             )
 
     try:
@@ -137,10 +169,9 @@ if __name__ == "__main__":
     print(f"このPCで開くURL : {local_url}")
     if args.lan:
         print(f"他のPCで開くURL : http://{get_lan_ip()}:{args.port}")
-        print("※ 他のPCから開くときは、同じ校内LANに接続してください。")
     else:
         print("※ セキュリティ保護のため、現在は「このPCのみ」アクセス可能です。")
-    print("※ アプリを終了するときは、この黒い画面を閉じてください。")
+    print("※ 終了するときはこの黒い画面を閉じてください。")
     print("=" * 60)
 
     if not args.no_browser:
@@ -150,4 +181,3 @@ if __name__ == "__main__":
         uvicorn.run(app, host=host, port=args.port)
     except OSError as e:
         print(f"\n[エラー] ポート {args.port} を開けませんでした: {e}")
-        print("すでにアプリが起動している可能性があります。開いている黒い画面があれば閉じてからやり直してください。")
