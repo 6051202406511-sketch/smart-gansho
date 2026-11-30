@@ -1,28 +1,1290 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>高校入試調査書・生徒報告書 AI-OCR システム</title>
-    <meta name="theme-color" content="#171717" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="調査書OCR" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <meta name="description" content="中学校から提出された生徒報告書・調査書（出欠状況・9教科内申点・志望動機・特別活動等）を高精度AI-OCRで自動スキャン・構造化し、Excel出力や機密保護ローカル処理を実現する高校教師向け業務効率化システム。" />
-    <meta property="og:title" content="高校入試調査書・生徒報告書 AI-OCR システム" />
-    <meta property="og:description" content="中学校から提出された生徒報告書・調査書（出欠状況・9教科内申点・志望動機・特別活動等）を高精度AI-OCRで自動スキャン・構造化し、Excel出力や機密保護ローカル処理を実現する高校教師向け業務効率化システム。" />
-    <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart 願書 〜 AI で管理 〜（高校入試 書類読み取り支援システム）</title>
+<style>
+  :root {
+    --bg: #f8fafc; --card: #ffffff; --card-sub: #f1f5f9; --border: #cbd5e1;
+    --text: #0f172a; --muted: #475569; --primary: #1d4ed8; --primary-hover: #1e40af;
+    --success: #059669; --success-bg: #ecfdf5; --warn: #b45309; --warn-bg: #fef3c7;
+    --warn-border: #f59e0b; --danger: #dc2626; --info-bg: #eff6ff; --info-border: #bfdbfe;
+  }
+  html.dark {
+    --bg: #020617; --card: #0f172a; --card-sub: #1e293b; --border: #334155;
+    --text: #f1f5f9; --muted: #94a3b8; --primary: #2563eb; --primary-hover: #1d4ed8;
+    --success: #10b981; --success-bg: #064e3b; --warn: #fbbf24; --warn-bg: #451a03;
+    --warn-border: #d97706; --danger: #ef4444; --info-bg: #172554; --info-border: #1e40af;
+  }
+  html.text-large { font-size: 18px; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Yu Gothic UI", "Meiryo", system-ui, -apple-system, sans-serif;
+    line-height: 1.5; min-height: 100vh; display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--card); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 20; padding: 12px 16px;
+  }
+  .container { max-width: 1240px; margin: 0 auto; width: 100%; }
+  .header-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.1rem; }
+  .brand-badge { background: var(--primary); color: #fff; padding: 6px 10px; border-radius: 8px; font-size: 0.9rem; }
+  .toolbar-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card-sub); color: var(--text);
+    font-weight: 700; font-size: 0.85rem; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { opacity: 0.9; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn-success { background: var(--success); border-color: var(--success); color: #fff; }
+  .btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .steps { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px; align-items: center; }
+  .step-btn {
+    text-align: left; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--card-sub); color: var(--text); font-weight: 700; font-size: 0.85rem;
+    cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+  }
+  .step-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .step-btn.done { background: var(--success-bg); border-color: var(--success); color: var(--success); }
+  .step-arrow { color: var(--muted); font-weight: 800; text-align: center; }
+  .progress-card {
+    margin-top: 10px; padding: 10px 14px; border-radius: 10px;
+    background: var(--card-sub); border: 1px solid var(--border);
+  }
+  .progress-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 0.82rem; font-weight: 700; margin-bottom: 6px; }
+  .bar-bg { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--success); transition: width 0.2s; }
+  main { flex: 1; padding: 20px 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .drop-zone {
+    border: 2px dashed var(--border); border-radius: 12px; padding: 28px 16px;
+    text-align: center; background: var(--card); transition: border-color 0.2s;
+  }
+  .drop-zone.dragover { border-color: var(--primary); background: var(--info-bg); }
+  .grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  @media (min-width: 960px) { .grid-2 { grid-template-columns: 5fr 7fr; } }
+  .check-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 12px 0; }
+  @media (min-width: 768px) { .check-grid { grid-template-columns: repeat(3, 1fr); } }
+  .check-box {
+    display: flex; align-items: flex-start; gap: 8px; padding: 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card); font-size: 0.8rem; font-weight: 700; cursor: pointer;
+  }
+  .mask-wrap { position: relative; display: inline-block; border: 1px solid var(--border); background: #fff; user-select: none; touch-action: none; }
+  .mask-wrap img { display: block; max-height: 460px; max-width: 100%; pointer-events: none; }
+  .mask-rect { position: absolute; background: #000; border: 1px solid rgba(255,255,255,0.45); pointer-events: none; }
+  .mask-draft { position: absolute; background: rgba(0,0,0,0.7); border: 2px dashed #fbbf24; pointer-events: none; }
+  .field-group { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  @media (min-width: 640px) { .field-group { grid-template-columns: 1fr 1fr; } }
+  .field label { display: block; font-size: 0.78rem; font-weight: 700; margin-bottom: 4px; color: var(--muted); }
+  .field input, .field select, .field textarea {
+    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card-sub); color: var(--text); font-size: 0.9rem; font-family: inherit;
+  }
+  .field.warn input, .field.warn textarea, .field.warn select {
+    background: var(--warn-bg); border-color: var(--warn-border);
+  }
+  .warn-tag { color: var(--warn); font-size: 0.75rem; font-weight: 800; margin-left: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+  th { background: var(--card-sub); font-weight: 700; }
+  td input.num-in { width: 64px; padding: 4px 6px; text-align: center; }
+  .banner-info { background: var(--info-bg); border: 1px solid var(--info-border); border-radius: 10px; padding: 12px 14px; font-size: 0.85rem; margin-bottom: 14px; }
+  .banner-warn { background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 10px; padding: 12px 14px; font-size: 0.85rem; margin-bottom: 14px; color: var(--text); }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 50;
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; max-width: 480px; width: 100%; }
+  .toast {
+    position: fixed; top: 14px; right: 14px; z-index: 60; background: #0f172a; color: #fff;
+    border: 1px solid #334155; padding: 10px 16px; border-radius: 10px; font-size: 0.85rem;
+    font-weight: 700; display: none; max-width: 420px; box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+  }
+  .toast.show { display: block; }
+  .hidden { display: none !important; }
+  .list-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; cursor: pointer;
+  }
+  .list-item.selected { border-color: var(--primary); background: var(--info-bg); }
+  @media (max-width: 700px) { .steps { grid-template-columns: 1fr; } .step-arrow { display: none; } }
+</style>
+</head>
+<body>
 
+<div id="toast" class="toast" role="status"></div>
+
+<header>
+  <div class="container">
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-badge">Smart 願書</span>
+        <span>高校入試 書類読み取り支援システム（ローカル版）</span>
+      </div>
+      <div class="toolbar-btns">
+        <button id="btnFontSize" type="button" class="btn">文字サイズ: 標準</button>
+        <button id="btnDarkMode" type="button" class="btn">ダークモード</button>
+        <button id="btnPurgeOpen" type="button" class="btn btn-danger">作業終了（全データ消去）</button>
+      </div>
+    </div>
+
+    <div class="steps">
+      <button id="stepBtn1" type="button" class="step-btn active"><span>① 書類を入れる</span><span id="stepBadge1">準備</span></button>
+      <div class="step-arrow">→</div>
+      <button id="stepBtn2" type="button" class="step-btn"><span>② AI読取・原本と見比べて確認</span><span id="stepBadge2">0/0名</span></button>
+      <div class="step-arrow">→</div>
+      <button id="stepBtn3" type="button" class="step-btn"><span>③ 名簿保存して終了</span><span id="stepBadge3">出力</span></button>
+    </div>
+
+    <div class="progress-card">
+      <div class="progress-head">
+        <span id="overallText">現在の状態：書類待ち（0件）— 下の枠から書類を入れてください</span>
+        <span id="overallPercent">達成率 0%</span>
+      </div>
+      <div class="bar-bg"><div id="overallBar" class="bar-fill" style="width: 0%;"></div></div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <!-- STEP 1 -->
+  <section id="viewStep1">
+    <div id="step1Banner" class="banner-warn hidden"></div>
+
+    <div class="card" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+      <div style="font-size:0.85rem;">
+        <strong>ローカルAI（Ollama）設定：</strong>
+        <select id="ollamaModelSelect" style="padding:6px 10px; border-radius:6px; border:1px solid var(--border); background:var(--card-sub); color:var(--text); font-weight:700;">
+          <option value="qwen3-vl:2b-instruct">qwen3-vl:2b-instruct（高速・推奨）</option>
+          <option value="qwen2.5vl:3b">qwen2.5vl:3b（標準）</option>
+          <option value="qwen3-vl:2b">qwen3-vl:2b</option>
+          <option value="gemma4:e2b">gemma4:e2b</option>
+        </select>
+        <span id="ollamaStatusText" style="margin-left:8px; color:var(--muted); font-size:0.8rem;">未確認</span>
+      </div>
+      <button id="btnCheckOllama" type="button" class="btn">Ollama接続テスト</button>
+    </div>
+
+    <div id="dropZone" class="drop-zone">
+      <input id="fileInput" type="file" accept="image/*" multiple class="hidden">
+      <h2 style="margin-top:0;">調査書・生徒報告書・入学願書を入れてください</h2>
+      <p style="color:var(--muted); font-size:0.9rem;">画像（JPEG / PNG / WebP）をここにドラッグ＆ドロップするか、ボタンから選んでください。</p>
+      <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:14px;">
+        <button id="btnSelectFiles" type="button" class="btn btn-primary">書類の写真を選ぶ</button>
+        <button id="btnLoadSamples" type="button" class="btn">サンプル書類で試す（3名分）</button>
+        <button id="btnGoStep2From1" type="button" class="btn btn-success hidden">確認画面へ進む</button>
+      </div>
+    </div>
+
+    <div id="stagingArea" class="card hidden" style="margin-top:16px;">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; border-bottom:1px solid var(--border); padding-bottom:12px;">
+        <div>
+          <strong id="stagedTitle">読み取り前の準備・黒塗りマスキング</strong>
+          <div style="font-size:0.8rem; color:var(--muted);">不要箇所をマウスでなぞって黒塗りし、下の3項目にチェックを入れてから開始してください。</div>
+        </div>
+        <button id="btnStartOcr" type="button" class="btn btn-success" disabled>読み取り開始</button>
+      </div>
+
+      <div class="banner-info" style="margin-top:12px;">
+        <strong>読み取り前の安全確認（必須）</strong>
+        <div class="check-grid">
+          <label class="check-box"><input type="checkbox" class="approval-chk"><span>校内承認と注意事項を確認済み（順位付け・合否予測には使いません）</span></label>
+          <label class="check-box"><input type="checkbox" class="approval-chk"><span>ローカル環境のみで処理します（外部クラウドへ送信しません）</span></label>
+          <label class="check-box"><input type="checkbox" class="approval-chk"><span>顔写真など不要な箇所のマスキングを確認しました</span></label>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <div id="stagedList"></div>
+        </div>
+        <div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center;">
+            <button id="btnToggleMask" type="button" class="btn btn-primary">黒塗りで隠す（入）</button>
+            <button id="btnUndoMask" type="button" class="btn">1つ戻す</button>
+            <button id="btnClearMask" type="button" class="btn">黒塗りをすべて消す</button>
+            <span style="font-size:0.75rem; color:var(--muted);">※送信前に長辺1280pxへ自動軽量化</span>
+          </div>
+          <div style="overflow:auto; text-align:center; background:var(--card-sub); padding:10px; border-radius:8px;">
+            <div id="maskSurface" class="mask-wrap" style="cursor:crosshair;">
+              <img id="maskPreviewImg" alt="書類プレビュー">
+              <div id="maskBoxesLayer"></div>
+              <div id="maskDraftBox" class="mask-draft hidden"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section id="viewStep2" class="hidden">
+    <div id="step2Empty" class="card" style="text-align:center; padding:40px;">
+      <p>まだ読み取った書類がありません。「① 書類を入れる」から追加してください。</p>
+      <button id="btnBackTo1" type="button" class="btn btn-primary">① 書類を入れるへ戻る</button>
+    </div>
+
+    <div id="step2Content" class="hidden">
+      <div class="card" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+        <div id="reportTabs" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+        <button id="btnGoStep3From2" type="button" class="btn btn-primary">③ 名簿出力へ進む</button>
+      </div>
+
+      <div id="reviewAlertBox" class="banner-warn hidden"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong>原本画像（見比べ用）</strong>
+            <div style="display:flex; gap:6px;">
+              <button id="btnZoomOut" type="button" class="btn">縮小</button>
+              <button id="btnZoomReset" type="button" class="btn">100%</button>
+              <button id="btnZoomIn" type="button" class="btn">拡大</button>
+              <button id="btnRotate" type="button" class="btn">回転</button>
+            </div>
+          </div>
+          <div style="overflow:auto; max-height:620px; background:var(--card-sub); padding:10px; border-radius:8px; text-align:center;">
+            <img id="verifyImage" alt="原本" style="max-width:100%; transition:transform 0.15s;">
+            <p id="verifyNoImage" class="hidden" style="color:var(--muted); padding:40px 10px; font-size:0.85rem;">
+              再読込されたテキストデータのため、元画像は保持されていません（セキュリティ方針）。
+            </p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px;">
+            <strong id="verifyTitle">読み取り内容の確認・修正</strong>
+            <button id="btnConfirmReport" type="button" class="btn btn-success">原本と照合して確認完了にする</button>
+          </div>
+
+          <h4 style="margin:8px 0;">1. 基本情報</h4>
+          <div class="field-group">
+            <div class="field" data-f="studentInfo.name"><label>氏名</label><input id="f_name"></div>
+            <div class="field" data-f="studentInfo.nameKana"><label>フリガナ</label><input id="f_nameKana"></div>
+            <div class="field" data-f="studentInfo.birthDate"><label>生年月日</label><input id="f_birthDate"></div>
+            <div class="field" data-f="studentInfo.middleSchoolName"><label>出身中学校名</label><input id="f_middleSchoolName"></div>
+            <div class="field" data-f="studentInfo.examNumber"><label>受検番号</label><input id="f_examNumber"></div>
+            <div class="field"><label>性別</label>
+              <select id="f_gender">
+                <option value="未記載">未記載</option><option value="男子">男子</option>
+                <option value="女子">女子</option><option value="その他">その他</option>
+              </select>
+            </div>
+          </div>
+
+          <h4 style="margin:16px 0 8px;">2. 出席情報（欠席・遅刻・早退）<span id="absentTotalBadge" style="margin-left:10px; color:var(--primary);"></span></h4>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>学年</th><th>欠席</th><th>遅刻</th><th>早退</th><th>主な理由</th></tr></thead>
+              <tbody id="attendanceBody"></tbody>
+            </table>
+          </div>
+
+          <h4 style="margin:16px 0 8px;">3. 成績・評定（1〜5 / 空欄可）<span id="gradeTotalBadge" style="margin-left:10px; color:var(--primary);"></span></h4>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>教科</th><th>1年</th><th>2年</th><th>3年</th></tr></thead>
+              <tbody id="gradesBody"></tbody>
+            </table>
+          </div>
+
+          <h4 style="margin:16px 0 8px;">4. 特別活動・志望理由・所見</h4>
+          <div class="field-group">
+            <div class="field" data-f="activities.clubActivity"><label>部活動・実績</label><input id="f_club"></div>
+            <div class="field"><label>生徒会・資格等</label><input id="f_council"></div>
+          </div>
+          <div class="field" data-f="remarks.recommendationReason" style="margin-top:10px;">
+            <label>志望理由・推薦理由</label><textarea id="f_reason" rows="2"></textarea>
+          </div>
+          <div class="field" data-f="remarks.comprehensiveNotes" style="margin-top:10px;">
+            <label>総合所見・特記事項</label><textarea id="f_notes" rows="2"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section id="viewStep3" class="hidden">
+    <div class="card" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+      <div>
+        <h2 style="margin:0 0 4px;">名簿出力・作業終了</h2>
+        <div id="exportSummary" style="font-size:0.85rem; color:var(--muted);"></div>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <button id="btnExportXlsx" type="button" class="btn btn-success">Excel (.xlsx)</button>
+        <button id="btnExportCsv" type="button" class="btn">CSV (.csv)</button>
+        <button id="btnExportJson" type="button" class="btn btn-primary">JSON (.json)</button>
+        <button id="btnPurgeStep3" type="button" class="btn btn-danger">全データ消去</button>
+      </div>
+    </div>
+
+    <div class="banner-info" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+      <div>
+        <strong>卒業時期による自動削除設定（元画像は保存せずテキストのみ一時保持）</strong><br>
+        <span style="font-size:0.8rem;">設定した卒業月の翌月を過ぎると保存データを自動削除します。（過去の月を選ぶと自動削除をすぐ試せます）</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <label for="graduationYm" style="font-weight:700; font-size:0.85rem;">卒業時期:</label>
+        <input id="graduationYm" type="month" style="padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--text); font-weight:700;">
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-bottom:12px;">
+        <input id="searchInput" type="text" placeholder="氏名・フリガナ・中学校・番号で検索..." style="padding:8px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card-sub); color:var(--text); min-width:240px;">
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn filter-btn btn-primary" data-filter="all">全員</button>
+          <button type="button" class="btn filter-btn" data-filter="confirmed">確認完了</button>
+          <button type="button" class="btn filter-btn" data-filter="needs_check">要確認</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>状態</th><th>受検番号</th><th>氏名 / フリガナ</th><th>出身中学校</th><th>3年内申</th><th>欠席計</th><th>操作</th></tr>
+          </thead>
+          <tbody id="exportTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 進捗モーダル -->
+<div id="progressModal" class="modal-bg">
+  <div class="modal-card">
+    <h3 style="margin-top:0;">ローカルAIで書類を読み取り中...</h3>
+    <p id="progCountText" style="font-weight:700; font-size:0.9rem; margin:6px 0;">全 1件中 1件目を処理中</p>
+    <div class="bar-bg" style="height:12px; margin:10px 0;"><div id="progBar" class="bar-fill" style="width:10%; background:var(--primary);"></div></div>
+    <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:700; margin-bottom:12px;">
+      <span id="progStageText">画像を軽量化しています...</span>
+      <span id="progTimer">経過時間: 0秒</span>
+    </div>
+    <div style="font-size:0.82rem; line-height:1.9; background:var(--card-sub); padding:10px 14px; border-radius:8px;">
+      <div id="mini1">○ 1. 画像の軽量化・黒塗り反映</div>
+      <div id="mini2">○ 2. ローカルAI（Ollama）文字読み取り</div>
+      <div id="mini3">○ 3. 項目整理・要確認チェック</div>
+    </div>
+  </div>
+</div>
+
+<!-- 全消去モーダル -->
+<div id="purgeModal" class="modal-bg">
+  <div class="modal-card">
+    <h3 style="margin-top:0; color:var(--danger);">すべてのデータを消去しますか？</h3>
+    <p style="font-size:0.88rem; color:var(--muted);">
+      読み込んだ書類画像・生徒データ・一時保存テキストをすべて消去します。Excel 等の保存が終わってから実行してください。
+    </p>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button id="btnCancelPurge" type="button" class="btn">キャンセル</button>
+      <button id="btnConfirmPurge" type="button" class="btn btn-danger">消去して終了</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const SUBJECTS = ['国語', '社会', '数学', '理科', '音楽', '美術', '保健体育', '技術・家庭', '外国語(英語)'];
+  const KEY_REPORTS = 'smart_gansho_text_reports';
+  const KEY_GRAD_YM = 'smart_gansho_graduation_ym';
+  const KEY_DARK = 'highschool_ocr_dark_mode';
+  const KEY_FONT = 'highschool_ocr_font_size';
+
+  const state = {
+    step: 1,
+    stagedDocs: [],
+    selectedStagedId: null,
+    reports: [],
+    selectedReportId: null,
+    isMaskMode: true,
+    dragStart: null,
+    dragCurrent: null,
+    zoom: 1,
+    rotate: 0,
+    filterMode: 'all',
+    searchTerm: '',
+    graduationYm: localStorage.getItem(KEY_GRAD_YM) || getDefaultGradYm(),
+    timerId: null,
+    elapsed: 0
+  };
+
+  function getDefaultGradYm() {
+    const d = new Date();
+    const y = d.getMonth() >= 3 ? d.getFullYear() + 1 : d.getFullYear();
+    return `${y}-03`;
+  }
+
+  function isGradExpired(ym) {
+    const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    if (!m) return false;
+    return Date.now() >= new Date(Number(m[1]), Number(m[2]), 1, 0, 0, 0).getTime();
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), 4000);
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function sanitizeExcelCell(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    const s = String(v ?? '');
+    if (s === '') return '';
+    return /^[\t\r\n ]*[=+\-@]/.test(s) ? `'${s}` : s;
+  }
+
+  function extractInt(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return Math.max(0, Math.round(v));
+    const m = String(v ?? '').match(/\d+/);
+    return m ? Math.max(0, Number(m[0])) : 0;
+  }
+
+  function initStorage() {
+    if (localStorage.getItem(KEY_DARK) === 'true') document.documentElement.classList.add('dark');
+    if (localStorage.getItem(KEY_FONT) === 'large') document.documentElement.classList.add('text-large');
+    document.getElementById('graduationYm').value = state.graduationYm;
+
+    if (isGradExpired(state.graduationYm)) {
+      localStorage.removeItem(KEY_REPORTS);
+      showToast(`卒業時期（${state.graduationYm}）を経過していたため保存データを自動削除しました。`);
+    } else {
+      try {
+        const raw = localStorage.getItem(KEY_REPORTS);
+        if (raw) state.reports = JSON.parse(raw);
+      } catch {}
+    }
+    if (state.reports.length > 0) state.selectedReportId = state.reports[0].id;
+  }
+
+  function saveTextReports() {
+    localStorage.setItem(KEY_GRAD_YM, state.graduationYm);
+    if (isGradExpired(state.graduationYm)) {
+      localStorage.removeItem(KEY_REPORTS);
+      if (state.reports.length > 0) {
+        state.reports = [];
+        state.selectedReportId = null;
+        showToast(`卒業時期（${state.graduationYm}）を経過したため保存データを自動削除しました。`);
+      }
+      return;
+    }
+    if (state.reports.length === 0) {
+      localStorage.removeItem(KEY_REPORTS);
+      return;
+    }
+    try {
+      const textOnly = state.reports.map(r => ({ ...r, imageDataUrl: '' }));
+      localStorage.setItem(KEY_REPORTS, JSON.stringify(textOnly));
+    } catch {}
+  }
+
+  function recalcReport(r) {
+    let t1 = 0, t2 = 0, t3 = 0;
+    r.grades.forEach(g => {
+      t1 += Number(g.grade1) || 0;
+      t2 += Number(g.grade2) || 0;
+      t3 += Number(g.grade3) || 0;
+    });
+    r.totals = { totalGrade1: t1, totalGrade2: t2, totalGrade3: t3, grandTotal: t1 + t2 + t3 };
+    const a1 = Number(r.attendance.grade1.absentDays) || 0;
+    const a2 = Number(r.attendance.grade2.absentDays) || 0;
+    const a3 = Number(r.attendance.grade3.absentDays) || 0;
+    r.attendance.totalAbsentDays = a1 + a2 + a3;
+    r.attendance.hasAttendanceAlert = r.attendance.totalAbsentDays >= 30 || a3 >= 15;
+    return r;
+  }
+
+  function detectUncertain(r) {
+    const set = new Set(r.uncertainFields || []);
+    if (!r.studentInfo.name) set.add('studentInfo.name');
+    if (!r.studentInfo.nameKana) set.add('studentInfo.nameKana');
+    if (!r.studentInfo.birthDate) set.add('studentInfo.birthDate');
+    if (!r.studentInfo.middleSchoolName) set.add('studentInfo.middleSchoolName');
+    return set;
+  }
+
+  function renderHeader() {
+    document.getElementById('btnDarkMode').textContent = document.documentElement.classList.contains('dark') ? 'ライトモード' : 'ダークモード';
+    document.getElementById('btnFontSize').textContent = document.documentElement.classList.contains('text-large') ? '文字サイズ: 大きめ' : '文字サイズ: 標準';
+
+    const total = state.reports.length;
+    const confirmed = state.reports.filter(r => r.isConfirmed).length;
+    const pct = total === 0 ? 0 : Math.round((confirmed / total) * 100);
+
+    [1, 2, 3].forEach(n => {
+      const btn = document.getElementById('stepBtn' + n);
+      btn.classList.remove('active', 'done');
+      if (state.step === n) btn.classList.add('active');
+      else if (n === 1 && total > 0) btn.classList.add('done');
+      else if (n === 2 && total > 0 && confirmed === total) btn.classList.add('done');
+    });
+
+    document.getElementById('stepBadge1').textContent = state.stagedDocs.length > 0 ? `${state.stagedDocs.length}件待機` : (total > 0 ? '✓ 完了' : '準備');
+    document.getElementById('stepBadge2').textContent = `${confirmed}/${total}名`;
+    document.getElementById('overallBar').style.width = `${pct}%`;
+    document.getElementById('overallPercent').textContent = `達成率 ${pct}%`;
+    document.getElementById('overallText').textContent = total === 0
+      ? `現在の状態：書類待ち（待機 ${state.stagedDocs.length}件）`
+      : `全体の確認進捗： ${total}名中 ${confirmed}名 確認完了（残り ${total - confirmed}名）`;
+
+    document.getElementById('viewStep1').classList.toggle('hidden', state.step !== 1);
+    document.getElementById('viewStep2').classList.toggle('hidden', state.step !== 2);
+    document.getElementById('viewStep3').classList.toggle('hidden', state.step !== 3);
+  }
+
+  function updateApprovalState() {
+    const chks = Array.from(document.querySelectorAll('.approval-chk'));
+    const ok = chks.every(c => c.checked);
+    document.getElementById('btnStartOcr').disabled = !ok || state.stagedDocs.length === 0;
+  }
+
+  function renderStep1() {
+    const go2 = document.getElementById('btnGoStep2From1');
+    go2.classList.toggle('hidden', state.reports.length === 0);
+    go2.textContent = `確認画面へ進む（${state.reports.length}名） →`;
+
+    const area = document.getElementById('stagingArea');
+    area.classList.toggle('hidden', state.stagedDocs.length === 0);
+    if (state.stagedDocs.length === 0) return;
+
+    document.getElementById('stagedTitle').textContent = `読み取り前の準備・黒塗りマスキング（${state.stagedDocs.length}件）`;
+    document.getElementById('btnStartOcr').textContent = `読み取り開始（${state.stagedDocs.length}件）`;
+    updateApprovalState();
+
+    const listEl = document.getElementById('stagedList');
+    listEl.innerHTML = '';
+    state.stagedDocs.forEach((doc, idx) => {
+      const div = document.createElement('div');
+      div.className = 'list-item' + (doc.id === state.selectedStagedId ? ' selected' : '');
+      div.innerHTML = `<div style="min-width:0; flex:1;"><strong>${idx+1}. ${escapeHtml(doc.fileName)}</strong><div style="font-size:0.75rem; color:var(--muted);">黒塗り: ${doc.redactions.length}か所</div></div>`;
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn'; del.textContent = '削除';
+      del.onclick = (e) => {
+        e.stopPropagation();
+        state.stagedDocs = state.stagedDocs.filter(d => d.id !== doc.id);
+        if (state.selectedStagedId === doc.id) state.selectedStagedId = state.stagedDocs[0]?.id || null;
+        renderAll();
+      };
+      div.onclick = () => { state.selectedStagedId = doc.id; renderStep1(); };
+      div.appendChild(del);
+      listEl.appendChild(div);
+    });
+
+    const cur = state.stagedDocs.find(d => d.id === state.selectedStagedId) || state.stagedDocs[0];
+    document.getElementById('maskPreviewImg').src = cur.rawDataUrl;
+    const layer = document.getElementById('maskBoxesLayer');
+    layer.innerHTML = '';
+    cur.redactions.forEach(rect => {
+      const b = document.createElement('div');
+      b.className = 'mask-rect';
+      b.style.left = (rect.x * 100) + '%';
+      b.style.top = (rect.y * 100) + '%';
+      b.style.width = (rect.width * 100) + '%';
+      b.style.height = (rect.height * 100) + '%';
+      layer.appendChild(b);
+    });
+    document.getElementById('btnToggleMask').textContent = `黒塗りで隠す ${state.isMaskMode ? '（入）' : '（切）'}`;
+    document.getElementById('maskSurface').style.cursor = state.isMaskMode ? 'crosshair' : 'default';
+  }
+
+  function renderStep2() {
+    const empty = state.reports.length === 0;
+    document.getElementById('step2Empty').classList.toggle('hidden', !empty);
+    document.getElementById('step2Content').classList.toggle('hidden', empty);
+    if (empty) return;
+
+    const tabsEl = document.getElementById('reportTabs');
+    tabsEl.innerHTML = '';
+    state.reports.forEach((r, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn' + (r.id === state.selectedReportId ? ' btn-primary' : '');
+      b.textContent = `${i+1}. ${r.studentInfo.name || r.fileName} ${r.isConfirmed ? '✓' : '⚠'}`;
+      b.onclick = () => { state.selectedReportId = r.id; state.zoom = 1; state.rotate = 0; renderStep2(); };
+      tabsEl.appendChild(b);
+    });
+
+    const rep = state.reports.find(r => r.id === state.selectedReportId) || state.reports[0];
+    state.selectedReportId = rep.id;
+    const uncertain = detectUncertain(rep);
+
+    const alertBox = document.getElementById('reviewAlertBox');
+    const alerts = [...(rep.reviewAlerts || [])];
+    if (uncertain.size > 0 || alerts.length > 0) {
+      alertBox.classList.remove('hidden');
+      alertBox.innerHTML = `<strong>薄い黄色の項目（要確認 ${uncertain.size}か所）を原本と見比べて確認してください</strong>` +
+        (alerts.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${alerts.map(a => `<li>${escapeHtml(a)}</li>`).join('')}</ul>` : '');
+    } else {
+      alertBox.classList.add('hidden');
+    }
+
+    const vImg = document.getElementById('verifyImage');
+    const noImg = document.getElementById('verifyNoImage');
+    if (rep.imageDataUrl) {
+      vImg.src = rep.imageDataUrl;
+      vImg.classList.remove('hidden');
+      noImg.classList.add('hidden');
+      vImg.style.transform = `scale(${state.zoom}) rotate(${state.rotate}deg)`;
+    } else {
+      vImg.classList.add('hidden');
+      noImg.classList.remove('hidden');
+    }
+
+    document.querySelectorAll('#viewStep2 .field[data-f]').forEach(el => {
+      const key = el.getAttribute('data-f');
+      const isW = uncertain.has(key);
+      el.classList.toggle('warn', isW);
+      const lbl = el.querySelector('label');
+      const oldTag = lbl.querySelector('.warn-tag');
+      if (oldTag) oldTag.remove();
+      if (isW) {
+        const sp = document.createElement('span');
+        sp.className = 'warn-tag'; sp.textContent = '⚠ 要確認';
+        lbl.appendChild(sp);
+      }
+    });
+
+    document.getElementById('f_name').value = rep.studentInfo.name || '';
+    document.getElementById('f_nameKana').value = rep.studentInfo.nameKana || '';
+    document.getElementById('f_birthDate').value = rep.studentInfo.birthDate || '';
+    document.getElementById('f_middleSchoolName').value = rep.studentInfo.middleSchoolName || '';
+    document.getElementById('f_examNumber').value = rep.studentInfo.examNumber || '';
+    document.getElementById('f_gender').value = rep.studentInfo.gender || '未記載';
+    document.getElementById('f_club').value = rep.activities.clubActivity || '';
+    document.getElementById('f_council').value = rep.activities.studentCouncil || '';
+    document.getElementById('f_reason').value = rep.remarks.recommendationReason || '';
+    document.getElementById('f_notes').value = rep.remarks.comprehensiveNotes || '';
+
+    const attBody = document.getElementById('attendanceBody');
+    attBody.innerHTML = '';
+    [['grade1','1年'],['grade2','2年'],['grade3','3年']].forEach(([gk, label]) => {
+      const g = rep.attendance[gk];
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><strong>${label}</strong></td>
+        <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
+        <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
+        <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
+        <td><input type="text" value="${escapeHtml(g.reason)}"></td>`;
+      const ins = tr.querySelectorAll('input');
+      ins[0].oninput = () => {
+        g.absentDays = Number(ins[0].value)||0;
+        recalcReport(rep);
+        document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+        saveTextReports();
+      };
+      ins[1].oninput = () => { g.lateCount = Number(ins[1].value)||0; saveTextReports(); };
+      ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value)||0; saveTextReports(); };
+      ins[3].oninput = () => { g.reason = ins[3].value; saveTextReports(); };
+      attBody.appendChild(tr);
+    });
+    document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+
+    const grBody = document.getElementById('gradesBody');
+    grBody.innerHTML = '';
+    rep.grades.forEach(sub => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${escapeHtml(sub.subject)}</td>
+        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade1 ?? ''}"></td>
+        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade2 ?? ''}"></td>
+        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade3 ?? ''}"></td>`;
+      const ins = tr.querySelectorAll('input');
+      ['grade1','grade2','grade3'].forEach((k, idx) => {
+        ins[idx].oninput = () => {
+          const v = ins[idx].value;
+          sub[k] = v === '' ? null : Math.min(5, Math.max(1, Math.round(Number(v))));
+          recalcReport(rep);
+          document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+          saveTextReports();
+        };
+      });
+      grBody.appendChild(tr);
+    });
+    document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+  }
+
+  function renderStep3() {
+    const total = state.reports.length;
+    const confirmed = state.reports.filter(r => r.isConfirmed).length;
+    document.getElementById('exportSummary').textContent = `登録 ${total}名（確認完了 ${confirmed}名）· 数式インジェクション対策済みで出力`;
+
+    const q = state.searchTerm.trim().toLowerCase();
+    const list = state.reports.filter(r => {
+      const hit = !q || [r.studentInfo.name, r.studentInfo.nameKana, r.studentInfo.middleSchoolName, r.studentInfo.examNumber]
+        .some(s => (s || '').toLowerCase().includes(q));
+      if (!hit) return false;
+      if (state.filterMode === 'confirmed') return r.isConfirmed;
+      if (state.filterMode === 'needs_check') return !r.isConfirmed && detectUncertain(r).size > 0;
+      return true;
+    });
+
+    const tbody = document.getElementById('exportTableBody');
+    tbody.innerHTML = '';
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--muted);">該当する生徒データがありません</td></tr>';
+      return;
+    }
+
+    list.forEach(r => {
+      const tr = document.createElement('tr');
+      const status = r.isConfirmed ? '<span style="color:var(--success);font-weight:700;">✓ 確認完了</span>'
+        : (detectUncertain(r).size > 0 ? '<span style="color:var(--warn);font-weight:700;">⚠ 要確認</span>' : '未確認');
+      tr.innerHTML = `<td>${status}</td>
+        <td>${escapeHtml(r.studentInfo.examNumber || '-')}</td>
+        <td><strong>${escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.75rem;color:var(--muted);">${escapeHtml(r.studentInfo.nameKana || '')}</div></td>
+        <td>${escapeHtml(r.studentInfo.middleSchoolName || '未入力')}</td>
+        <td>${r.totals.totalGrade3} / 45</td>
+        <td>${r.attendance.totalAbsentDays}日</td>
+        <td></td>`;
+      const ops = tr.lastElementChild;
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button'; editBtn.className = 'btn'; editBtn.textContent = '原本確認';
+      editBtn.onclick = () => { state.selectedReportId = r.id; state.step = 2; renderAll(); };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button'; delBtn.className = 'btn'; delBtn.style.marginLeft = '6px'; delBtn.textContent = '削除';
+      delBtn.onclick = () => { state.reports = state.reports.filter(x => x.id !== r.id); saveTextReports(); renderAll(); };
+      ops.appendChild(editBtn); ops.appendChild(delBtn);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderAll() {
+    renderHeader();
+    if (state.step === 1) renderStep1();
+    if (state.step === 2) renderStep2();
+    if (state.step === 3) renderStep3();
+  }
+
+  function prepareImage(dataUrl, redactions) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1280;
+        let w = img.width, h = img.height;
+        if (w > maxSide || h > maxSide) {
+          if (w >= h) { h = Math.round(h * maxSide / w); w = maxSide; }
+          else { w = Math.round(w * maxSide / h); h = maxSide; }
+        }
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        ctx.fillStyle = '#000000';
+        (redactions || []).forEach(r => ctx.fillRect(r.x * w, r.y * h, r.width * w, r.height * h));
+        resolve(cv.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => reject(new Error('画像変換に失敗しました'));
+      img.src = dataUrl;
+    });
+  }
+
+  function parseJsonWithRepair(rawText) {
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
+    try { return JSON.parse(cleaned); } catch {}
+    const idx = cleaned.indexOf('{');
+    if (idx < 0) throw new Error('JSON形式が見つかりませんでした');
+    let t = cleaned.slice(idx);
+    const last = t.lastIndexOf('}');
+    if (last > 0 && t.slice(last + 1).trim() && !/^[}\]]/.test(t.slice(last + 1).trim())) t = t.slice(0, last + 1);
+    const lines = t.split(/\r?\n/);
+    for (let i = 0; i < lines.length - 1; i++) {
+      const c = lines[i].trimEnd(), n = lines[i+1].trimStart();
+      if (c && n && /("|true|false|null|\d|\}|\])$/.test(c) && /^("|{|\[)/.test(n) && !c.endsWith(',')) lines[i] = c + ',';
+    }
+    t = lines.join('\n').replace(/\}\s*\{/g, '},{').replace(/\]\s*\[/g, '],[').replace(/,\s*([}\]])/g, '$1');
+    try { return JSON.parse(t); } catch {}
+    let rep = t.replace(/,\s*$/, '');
+    const st = []; let inStr = false, esc = false;
+    for (const ch of rep) {
+      if (esc) { esc = false; continue; }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === '"') { inStr = !inStr; continue; }
+      if (!inStr) { if (ch === '{') st.push('}'); else if (ch === '[') st.push(']'); else if (ch === '}' || ch === ']') st.pop(); }
+    }
+    if (inStr) rep += '"';
+    rep = rep.replace(/,\s*$/, '');
+    while (st.length) rep += st.pop();
+    return JSON.parse(rep.replace(/,\s*([}\]])/g, '$1'));
+  }
+
+  async function callOllama(base64Url, model) {
+    const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
+    const prompt = `日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、JSON形式のみで出力してください。推測・捏造は禁止です。
+
+【重要な読み取りルール】
+1. 出欠の記録（第1学年・第2学年・第3学年）に書かれている「欠席日数」「遅刻」「早退」「理由」の数値を必ず1学年ずつ正確に読み取り、attendance.grade1 / grade2 / grade3 に入れてください。
+   例：「第1学年 欠席日数 0 遅刻 1」「第2学年 欠席日数 2 遅刻 0」「第3学年 欠席日数 1 遅刻 0」の場合：
+   "attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}}
+2. 各教科の評定は記載のある学年（grade1 / grade2 / grade3）に1〜5の整数を入れてください（第3学年のみならgrade3に入れ、他はnull）。
+3. 特別活動・部活動・資格等は activities、志望理由・総合所見は remarks に入れてください。
+
+【出力JSON】
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"activities":{"clubActivity":"","studentCouncil":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"uncertainFields":[],"reviewAlerts":[]}
+※gradesのsubjectは「${SUBJECTS.join('」「')}」から記載のあるもののみ。JSON以外は絶対に出力しないでください。`;
+
+    const doFetch = (useThinkFalse) => {
+      const body = {
+        model, stream: false, keep_alive: '30m',
+        options: { temperature: 0.0, num_ctx: 4096, num_predict: 2048 },
+        messages: [{ role: 'user', content: prompt, images: [cleanB64] }]
+      };
+      if (useThinkFalse) body.think = false;
+      return fetch('http://localhost:11434/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+    };
+
+    const tryThink = !model.includes('instruct') && (model.startsWith('gemma4') || model.startsWith('qwen3'));
+    let res = await doFetch(tryThink);
+    if (res.status === 400 && tryThink) {
+      const txt = await res.text().catch(() => '');
+      if (txt.toLowerCase().includes('thinking')) res = await doFetch(false);
+    }
+    if (!res.ok) throw new Error(res.status === 403 ? 'アクセス拒否(403): OLLAMA_ORIGINS=* で起動してください' : `Ollamaエラー(${res.status})`);
+    const json = await res.json();
+    const content = (json?.message?.content || '').trim() || (json?.message?.thinking || '').trim();
+    if (!content) throw new Error('Ollamaから空の応答が返されました');
+    return parseJsonWithRepair(content);
+  }
+
+  // 出欠の表記揺れ（grade1 / 第1学年 / 配列 / "2日" など）をすべて吸収
+  function pickAttGrade(attRaw, gradeNum) {
+    if (!attRaw) return null;
+    if (Array.isArray(attRaw)) {
+      return attRaw.find(item => {
+        const g = String(item?.grade ?? item?.学年 ?? item?.name ?? '');
+        return g.includes(String(gradeNum));
+      }) || null;
+    }
+    if (typeof attRaw === 'object') {
+      const keys = [`grade${gradeNum}`, `grade_${gradeNum}`, `year${gradeNum}`, `第${gradeNum}学年`, `${gradeNum}年`, `${gradeNum}学年`, String(gradeNum)];
+      for (const k of keys) {
+        if (attRaw[k] && typeof attRaw[k] === 'object') return attRaw[k];
+      }
+    }
+    return null;
+  }
+
+  function normAtt(a) {
+    if (!a || typeof a !== 'object') return { absentDays: 0, lateCount: 0, earlyLeaveCount: 0, reason: '' };
+    const absent = a.absentDays ?? a.absent ?? a.absence ?? a['欠席日数'] ?? a['欠席'];
+    const late = a.lateCount ?? a.late ?? a['遅刻回数'] ?? a['遅刻'];
+    const early = a.earlyLeaveCount ?? a.earlyLeave ?? a.early ?? a['早退回数'] ?? a['早退'];
+    const reason = a.reason ?? a['主な理由'] ?? a['理由'] ?? a['欠席理由'] ?? '';
+    return {
+      absentDays: extractInt(absent),
+      lateCount: extractInt(late),
+      earlyLeaveCount: extractInt(early),
+      reason: String(reason || '').trim()
+    };
+  }
+
+  function normalizeReport(raw, doc, imgUrl, fallbackMsg) {
+    const attSource = raw?.attendance || raw?.出欠 || raw?.出欠の記録;
+    const grades = SUBJECTS.map(sub => {
+      const f = Array.isArray(raw?.grades) ? raw.grades.find(g => g?.subject && (g.subject === sub || g.subject.includes(sub.slice(0,2)))) : null;
+      const toG = v => {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n) : null;
+      };
+      return { subject: sub, grade1: toG(f?.grade1), grade2: toG(f?.grade2), grade3: toG(f?.grade3) };
+    });
+    const alerts = Array.isArray(raw?.reviewAlerts) ? [...raw.reviewAlerts] : [];
+    if (fallbackMsg) alerts.unshift(`手入力確認モードで開きました（理由: ${fallbackMsg}）`);
+
+    return recalcReport({
+      id: `rep-${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
+      fileName: doc.fileName,
+      imageDataUrl: imgUrl,
+      isConfirmed: false,
+      uncertainFields: Array.isArray(raw?.uncertainFields) ? raw.uncertainFields : [],
+      reviewAlerts: alerts,
+      studentInfo: {
+        examNumber: String(raw?.studentInfo?.examNumber || '').trim(),
+        name: String(raw?.studentInfo?.name || '').trim(),
+        nameKana: String(raw?.studentInfo?.nameKana || '').trim(),
+        gender: ['男子','女子','その他','未記載'].includes(raw?.studentInfo?.gender) ? raw.studentInfo.gender : '未記載',
+        birthDate: String(raw?.studentInfo?.birthDate || '').trim(),
+        middleSchoolName: String(raw?.studentInfo?.middleSchoolName || '').trim()
+      },
+      attendance: {
+        grade1: normAtt(pickAttGrade(attSource, 1)),
+        grade2: normAtt(pickAttGrade(attSource, 2)),
+        grade3: normAtt(pickAttGrade(attSource, 3)),
+        totalAbsentDays: 0, hasAttendanceAlert: false
+      },
+      grades,
+      totals: { totalGrade1: 0, totalGrade2: 0, totalGrade3: 0, grandTotal: 0 },
+      activities: {
+        clubActivity: String(raw?.activities?.clubActivity || '').trim(),
+        studentCouncil: String(raw?.activities?.studentCouncil || '').trim()
+      },
+      remarks: {
+        recommendationReason: String(raw?.remarks?.recommendationReason || '').trim(),
+        comprehensiveNotes: String(raw?.remarks?.comprehensiveNotes || '').trim()
+      }
+    });
+  }
+
+  function createSampleDocs() {
+    const samples = [
+      { fileName: 'サンプル_青葉_陽太.png', no: '1001', name: '青葉 陽太', kana: 'アオバ ヨウタ', birth: '2011年5月18日', school: '星野市立 第一中学校', reason: '情報処理を学び地域に貢献したい。' },
+      { fileName: 'サンプル_高嶺_花子.png', no: '1002', name: '高嶺 花子', kana: 'タカミネ ハナコ', birth: '2011年8月12日', school: '桜ヶ丘市立 南中学校', reason: 'AIやデータ活用に興味があるため。' },
+      { fileName: 'サンプル_朝倉_健太.png', no: '1003', name: '朝倉 健太', kana: 'アサクラ ケンタ', birth: '2011年11月3日', school: '緑ヶ丘中学校', reason: 'ものづくりとプログラミングを学びたい。' }
+    ];
+    return samples.map((s, idx) => {
+      const cv = document.createElement('canvas'); cv.width = 760; cv.height = 520;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 520);
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 712, 472);
+      ctx.fillStyle = '#0f172a'; ctx.font = 'bold 22px sans-serif'; ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 68);
+      ctx.font = '18px sans-serif';
+      ctx.fillText(`受検番号: ${s.no}`, 48, 120);
+      ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 160);
+      ctx.fillText(`生年月日: ${s.birth}`, 48, 200);
+      ctx.fillText(`出身中学校: ${s.school}`, 48, 240);
+      ctx.fillText('第1学年 欠席日数 0 / 遅刻 1', 48, 285);
+      ctx.fillText('第2学年 欠席日数 2 / 遅刻 0', 48, 315);
+      ctx.fillText('第3学年 欠席日数 1 / 遅刻 0', 48, 345);
+      ctx.fillText('3年評定: 国語4 社会4 数学5 理科4 音楽3 美術4 保体4 技家4 英語5', 48, 390);
+      ctx.fillText(`志望理由: ${s.reason}`, 48, 435);
+      return { id: `smp-${Date.now()}-${idx}`, fileName: s.fileName, rawDataUrl: cv.toDataURL('image/png'), redactions: [] };
+    });
+  }
+
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); crcTable[n] = c >>> 0; }
+  function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+  function escXml(s) { return String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;'); }
+  function colName(idx) { let s = '', n = idx + 1; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
+  function buildSheetXml(rows) {
+    const rXml = rows.map((row, ri) => {
+      const cells = row.map((val, ci) => {
+        const ref = colName(ci) + (ri + 1);
+        if (typeof val === 'number' && Number.isFinite(val)) return `<c r="${ref}" t="n"><v>${val}</v></c>`;
+        const safe = sanitizeExcelCell(val);
+        return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escXml(safe)}</t></is></c>`;
+      }).join('');
+      return `<row r="${ri + 1}">${cells}</row>`;
+    }).join('');
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rXml}</sheetData></worksheet>`;
+  }
+  function buildZipBlob(entries) {
+    const enc = new TextEncoder();
+    const parts = [], centrals = [];
+    let offset = 0;
+    entries.forEach(({ name, content }) => {
+      const nb = enc.encode(name), db = enc.encode(content), crc = crc32(db);
+      const lh = new ArrayBuffer(30 + nb.length), lv = new DataView(lh);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true); lv.setUint16(10, 0, true); lv.setUint16(12, 0x5421, true);
+      lv.setUint32(14, crc, true); lv.setUint32(18, db.length, true); lv.setUint32(22, db.length, true);
+      lv.setUint16(26, nb.length, true); lv.setUint16(28, 0, true);
+      new Uint8Array(lh, 30).set(nb);
+      parts.push(new Uint8Array(lh), db);
+
+      const ch = new ArrayBuffer(46 + nb.length), cv = new DataView(ch);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, 0, true); cv.setUint16(14, 0x5421, true);
+      cv.setUint32(16, crc, true); cv.setUint32(20, db.length, true); cv.setUint32(24, db.length, true);
+      cv.setUint16(28, nb.length, true); cv.setUint32(42, offset, true);
+      new Uint8Array(ch, 46).set(nb);
+      centrals.push(new Uint8Array(ch));
+      offset += 30 + nb.length + db.length;
+    });
+    const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+    const eocd = new ArrayBuffer(22), ev = new DataView(eocd);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...centrals, new Uint8Array(eocd)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function exportXlsx() {
+    const headers = ['確認状態','受検番号','氏名','フリガナ','生年月日','性別','出身中学校名','3年内申計','3年間総合計',
+      ...SUBJECTS.flatMap(s => [`${s}(1年)`,`${s}(2年)`,`${s}(3年)`]), '1年欠席','2年欠席','3年欠席','欠席合計','部活動','生徒会','志望理由','総合所見'];
+    const rows1 = [headers, ...state.reports.map(r => [
+      r.isConfirmed ? '確認完了' : '未確認', r.studentInfo.examNumber, r.studentInfo.name, r.studentInfo.nameKana,
+      r.studentInfo.birthDate, r.studentInfo.gender, r.studentInfo.middleSchoolName, r.totals.totalGrade3, r.totals.grandTotal,
+      ...SUBJECTS.flatMap(s => { const g = r.grades.find(x => x.subject === s); return [g?.grade1 ?? '', g?.grade2 ?? '', g?.grade3 ?? '']; }),
+      r.attendance.grade1.absentDays, r.attendance.grade2.absentDays, r.attendance.grade3.absentDays, r.attendance.totalAbsentDays,
+      r.activities.clubActivity, r.activities.studentCouncil, r.remarks.recommendationReason, r.remarks.comprehensiveNotes
+    ])];
+    const blob = buildZipBlob([
+      { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: '_rels/.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="調査書_名簿一覧" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
+      { name: 'xl/worksheets/sheet1.xml', content: buildSheetXml(rows1) }
+    ]);
+    downloadBlob(blob, `高校入試_調査書名簿_${new Date().toISOString().slice(0,10)}.xlsx`);
+    showToast('Excel名簿（.xlsx）をダウンロードしました。');
+  }
+
+  document.getElementById('btnDarkMode').onclick = () => {
+    document.documentElement.classList.toggle('dark');
+    localStorage.setItem(KEY_DARK, String(document.documentElement.classList.contains('dark')));
+    renderHeader();
+  };
+  document.getElementById('btnFontSize').onclick = () => {
+    document.documentElement.classList.toggle('text-large');
+    localStorage.setItem(KEY_FONT, document.documentElement.classList.contains('text-large') ? 'large' : 'standard');
+    renderHeader();
+  };
+  [1,2,3].forEach(n => document.getElementById('stepBtn' + n).onclick = () => { state.step = n; renderAll(); });
+  document.getElementById('btnBackTo1').onclick = () => { state.step = 1; renderAll(); };
+  document.getElementById('btnGoStep2From1').onclick = () => { state.step = 2; renderAll(); };
+  document.getElementById('btnGoStep3From2').onclick = () => { state.step = 3; renderAll(); };
+
+  document.getElementById('btnCheckOllama').onclick = async () => {
+    const st = document.getElementById('ollamaStatusText');
+    const model = document.getElementById('ollamaModelSelect').value;
+    st.textContent = '確認中...';
+    try {
+      const r = await fetch('http://localhost:11434/api/tags');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      const has = (d.models || []).some(m => m.name.startsWith(model));
+      st.textContent = has ? `✓ 接続OK (${model} 利用可)` : `⚠ 接続OKだが「${model}」未取得 (ollama pull ${model})`;
+    } catch {
+      st.textContent = '✕ 接続不可（Ollama起動や OLLAMA_ORIGINS=* を確認）';
+    }
+  };
+
+  function addImageFiles(files) {
+    Array.from(files).filter(f => f.type.startsWith('image/')).forEach(file => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const doc = { id: `doc-${Date.now()}-${Math.random().toString(36).slice(2,6)}`, fileName: file.name, rawDataUrl: String(reader.result), redactions: [] };
+        state.stagedDocs.push(doc);
+        if (!state.selectedStagedId) state.selectedStagedId = doc.id;
+        renderAll();
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  document.getElementById('btnSelectFiles').onclick = () => document.getElementById('fileInput').click();
+  document.getElementById('fileInput').onchange = (e) => { if (e.target.files.length) addImageFiles(e.target.files); e.target.value = ''; };
+  const dz = document.getElementById('dropZone');
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
+  dz.ondragleave = () => dz.classList.remove('dragover');
+  dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('dragover'); if (e.dataTransfer.files.length) addImageFiles(e.dataTransfer.files); };
+
+  document.getElementById('btnLoadSamples').onclick = () => {
+    state.stagedDocs = createSampleDocs();
+    state.selectedStagedId = state.stagedDocs[0].id;
+    renderAll();
+    showToast('架空サンプル書類（3名分）を用意しました。');
+  };
+  document.querySelectorAll('.approval-chk').forEach(c => c.onchange = updateApprovalState);
+
+  const surface = document.getElementById('maskSurface');
+  const getPt = (cx, cy) => {
+    const r = surface.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(1, (cx - r.left) / r.width)), y: Math.max(0, Math.min(1, (cy - r.top) / r.height)) };
+  };
+  surface.onpointerdown = (e) => {
+    if (!state.isMaskMode || !state.selectedStagedId) return;
+    surface.setPointerCapture(e.pointerId);
+    state.dragStart = state.dragCurrent = getPt(e.clientX, e.clientY);
+  };
+  surface.onpointermove = (e) => {
+    if (!state.dragStart) return;
+    state.dragCurrent = getPt(e.clientX, e.clientY);
+    const d = document.getElementById('maskDraftBox');
+    d.classList.remove('hidden');
+    d.style.left = (Math.min(state.dragStart.x, state.dragCurrent.x)*100) + '%';
+    d.style.top = (Math.min(state.dragStart.y, state.dragCurrent.y)*100) + '%';
+    d.style.width = (Math.abs(state.dragCurrent.x - state.dragStart.x)*100) + '%';
+    d.style.height = (Math.abs(state.dragCurrent.y - state.dragStart.y)*100) + '%';
+  };
+  surface.onpointerup = () => {
+    document.getElementById('maskDraftBox').classList.add('hidden');
+    if (state.dragStart && state.dragCurrent) {
+      const w = Math.abs(state.dragCurrent.x - state.dragStart.x), h = Math.abs(state.dragCurrent.y - state.dragStart.y);
+      if (w >= 0.015 && h >= 0.015) {
+        const cur = state.stagedDocs.find(d => d.id === state.selectedStagedId);
+        if (cur) cur.redactions.push({ x: Math.min(state.dragStart.x, state.dragCurrent.x), y: Math.min(state.dragStart.y, state.dragCurrent.y), width: w, height: h });
+      }
+    }
+    state.dragStart = state.dragCurrent = null;
+    renderStep1();
+  };
+  document.getElementById('btnToggleMask').onclick = () => { state.isMaskMode = !state.isMaskMode; renderStep1(); };
+  document.getElementById('btnUndoMask').onclick = () => {
+    const cur = state.stagedDocs.find(d => d.id === state.selectedStagedId);
+    if (cur && cur.redactions.length) { cur.redactions.pop(); renderStep1(); }
+  };
+  document.getElementById('btnClearMask').onclick = () => {
+    const cur = state.stagedDocs.find(d => d.id === state.selectedStagedId);
+    if (cur) { cur.redactions = []; renderStep1(); }
+  };
+
+  document.getElementById('btnStartOcr').onclick = async () => {
+    if (state.stagedDocs.length === 0) return;
+    const modal = document.getElementById('progressModal');
+    const model = document.getElementById('ollamaModelSelect').value;
+    modal.classList.add('open');
+    state.elapsed = 0;
+    document.getElementById('progTimer').textContent = '経過時間: 0秒';
+    state.timerId = setInterval(() => { state.elapsed++; document.getElementById('progTimer').textContent = `経過時間: ${state.elapsed}秒`; }, 1000);
+
+    let fallbackWarn = '';
+    const added = [];
+    for (let i = 0; i < state.stagedDocs.length; i++) {
+      const doc = state.stagedDocs[i];
+      document.getElementById('progCountText').textContent = `全 ${state.stagedDocs.length}件中 ${i+1}件目を処理中`;
+      document.getElementById('progBar').style.width = `${Math.round(((i + 0.2) / state.stagedDocs.length) * 100)}%`;
+      document.getElementById('progStageText').textContent = '画像を軽量化しています...';
+      document.getElementById('mini1').textContent = '⏳ 1. 画像の軽量化・黒塗り反映';
+      document.getElementById('mini2').textContent = '○ 2. ローカルAI（Ollama）文字読み取り';
+      document.getElementById('mini3').textContent = '○ 3. 項目整理・要確認チェック';
+
+      const imgUrl = await prepareImage(doc.rawDataUrl, doc.redactions);
+      document.getElementById('mini1').textContent = '✓ 1. 画像の軽量化・黒塗り反映';
+      document.getElementById('mini2').textContent = `⏳ 2. ローカルAI（${model}）で読み取り中...`;
+      document.getElementById('progBar').style.width = `${Math.round(((i + 0.55) / state.stagedDocs.length) * 100)}%`;
+      document.getElementById('progStageText').textContent = 'AIが文字を読み取っています...';
+
+      let raw = {}, msg = '';
+      try {
+        raw = await callOllama(imgUrl, model);
+      } catch (e) {
+        msg = e instanceof Error ? e.message : '接続エラー';
+        fallbackWarn = msg;
+      }
+
+      document.getElementById('mini2').textContent = '✓ 2. ローカルAI（Ollama）文字読み取り';
+      document.getElementById('mini3').textContent = '✓ 3. 項目整理・要確認チェック';
+      document.getElementById('progBar').style.width = `${Math.round(((i + 1) / state.stagedDocs.length) * 100)}%`;
+      added.push(normalizeReport(raw, doc, imgUrl, msg));
+    }
+
+    clearInterval(state.timerId);
+    modal.classList.remove('open');
+    state.reports.push(...added);
+    state.selectedReportId = added[0]?.id || state.selectedReportId;
+    state.stagedDocs = [];
+    state.selectedStagedId = null;
+    saveTextReports();
+
+    const b1 = document.getElementById('step1Banner');
+    if (fallbackWarn) {
+      b1.textContent = `一部または全部でOllamaに接続できなかったため手入力確認モードで開きました（${fallbackWarn}）`;
+      b1.classList.remove('hidden');
+    } else b1.classList.add('hidden');
+
+    state.step = 2;
+    renderAll();
+    showToast(`${added.length}件の書類を読み取りました。原本と見比べて確認してください。`);
+  };
+
+  const bindField = (id, fn) => {
+    document.getElementById(id).oninput = (e) => {
+      const rep = state.reports.find(r => r.id === state.selectedReportId);
+      if (rep) { fn(rep, e.target.value); saveTextReports(); }
+    };
+  };
+  bindField('f_name', (r, v) => r.studentInfo.name = v);
+  bindField('f_nameKana', (r, v) => r.studentInfo.nameKana = v);
+  bindField('f_birthDate', (r, v) => r.studentInfo.birthDate = v);
+  bindField('f_middleSchoolName', (r, v) => r.studentInfo.middleSchoolName = v);
+  bindField('f_examNumber', (r, v) => r.studentInfo.examNumber = v);
+  document.getElementById('f_gender').onchange = (e) => {
+    const rep = state.reports.find(r => r.id === state.selectedReportId);
+    if (rep) { rep.studentInfo.gender = e.target.value; saveTextReports(); }
+  };
+  bindField('f_club', (r, v) => r.activities.clubActivity = v);
+  bindField('f_council', (r, v) => r.activities.studentCouncil = v);
+  bindField('f_reason', (r, v) => r.remarks.recommendationReason = v);
+  bindField('f_notes', (r, v) => r.remarks.comprehensiveNotes = v);
+
+  document.getElementById('btnZoomIn').onclick = () => { state.zoom = Math.min(2.5, state.zoom + 0.25); renderStep2(); };
+  document.getElementById('btnZoomOut').onclick = () => { state.zoom = Math.max(0.5, state.zoom - 0.25); renderStep2(); };
+  document.getElementById('btnZoomReset').onclick = () => { state.zoom = 1; state.rotate = 0; renderStep2(); };
+  document.getElementById('btnRotate').onclick = () => { state.rotate = (state.rotate + 90) % 360; renderStep2(); };
+
+  document.getElementById('btnConfirmReport').onclick = () => {
+    const rep = state.reports.find(r => r.id === state.selectedReportId);
+    if (!rep) return;
+    rep.isConfirmed = true;
+    saveTextReports();
+    const next = state.reports.find(r => !r.isConfirmed);
+    if (next) { state.selectedReportId = next.id; showToast('確認完了として保存しました。次の生徒を表示します。'); }
+    else { state.step = 3; showToast('全員の確認が完了しました。名簿を出力できます。'); }
+    renderAll();
+  };
+
+  document.getElementById('graduationYm').onchange = (e) => {
+    state.graduationYm = e.target.value;
+    saveTextReports();
+    renderAll();
+  };
+  document.getElementById('searchInput').oninput = (e) => { state.searchTerm = e.target.value; renderStep3(); };
+  document.querySelectorAll('.filter-btn').forEach(btn => {
+    btn.onclick = () => {
+      state.filterMode = btn.getAttribute('data-filter');
+      document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('btn-primary', b === btn));
+      renderStep3();
+    };
+  });
+
+  document.getElementById('btnExportXlsx').onclick = () => { if (state.reports.length) exportXlsx(); };
+  document.getElementById('btnExportCsv').onclick = () => {
+    if (!state.reports.length) return;
+    const rows = [['確認状態','受検番号','氏名','フリガナ','生年月日','出身中学校','3年内申計','欠席計','志望理由','総合所見'],
+      ...state.reports.map(r => [r.isConfirmed?'確認完了':'未確認', r.studentInfo.examNumber, r.studentInfo.name, r.studentInfo.nameKana,
+        r.studentInfo.birthDate, r.studentInfo.middleSchoolName, r.totals.totalGrade3, r.attendance.totalAbsentDays, r.remarks.recommendationReason, r.remarks.comprehensiveNotes])];
+    const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(sanitizeExcelCell(c)).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `高校入試_調査書名簿_${new Date().toISOString().slice(0,10)}.csv`);
+    showToast('CSVファイルをダウンロードしました。');
+  };
+  document.getElementById('btnExportJson').onclick = () => {
+    if (!state.reports.length) return;
+    const data = {
+      exportedAt: new Date().toISOString(), graduationPeriod: state.graduationYm,
+      records: state.reports.map(r => ({ ...r, imageDataUrl: undefined }))
+    };
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }), `高校入試_調査書データ_${new Date().toISOString().slice(0,10)}.json`);
+    showToast('JSONファイルをダウンロードしました。');
+  };
+
+  const openPurge = () => document.getElementById('purgeModal').classList.add('open');
+  document.getElementById('btnPurgeOpen').onclick = openPurge;
+  document.getElementById('btnPurgeStep3').onclick = openPurge;
+  document.getElementById('btnCancelPurge').onclick = () => document.getElementById('purgeModal').classList.remove('open');
+  document.getElementById('btnConfirmPurge').onclick = () => {
+    state.stagedDocs = []; state.selectedStagedId = null;
+    state.reports = []; state.selectedReportId = null;
+    localStorage.removeItem(KEY_REPORTS);
+    document.getElementById('purgeModal').classList.remove('open');
+    state.step = 1;
+    renderAll();
+    showToast('すべての書類画像と生徒データを消去しました。');
+  };
+
+  initStorage();
+  renderAll();
+})();
+</script>
+</body>
+</html>
