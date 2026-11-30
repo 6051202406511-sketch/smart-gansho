@@ -1,5 +1,84 @@
 window.SmartGansho = window.SmartGansho || {};
 
+window.SmartGansho.CryptoVault = (() => {
+  function assertCryptoAvailable() {
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error('この画面の開き方では暗号化機能が制限されています。http://127.0.0.1:8000 から開いてください。');
+    }
+  }
+
+  function bytesToB64(bytes) {
+    let bin = '';
+    const chunk = 8192;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  async function deriveKey(password, salt, iterations) {
+    const enc = new TextEncoder();
+    const baseKey = await window.crypto.subtle.importKey(
+      'raw',
+      enc.encode(password),
+      'PBKDF2',
+      false,
+      ['deriveKey'],
+    );
+    return window.crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+
+  async function encryptData(obj, password) {
+    assertCryptoAvailable();
+    if (!password) throw new Error('パスワードを入力してください。');
+    const salt = window.crypto.getRandomValues(new Uint8Array(16));
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    const iterations = 150000;
+    const key = await deriveKey(password, salt, iterations);
+    const plain = new TextEncoder().encode(JSON.stringify(obj));
+    const cipherBuf = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
+    return {
+      version: 1,
+      alg: 'AES-GCM-256',
+      kdf: 'PBKDF2-SHA256',
+      iter: iterations,
+      salt: bytesToB64(salt),
+      iv: bytesToB64(iv),
+      ciphertext: bytesToB64(new Uint8Array(cipherBuf)),
+    };
+  }
+
+  async function decryptData(payload, password) {
+    assertCryptoAvailable();
+    if (!password) throw new Error('パスワードを入力してください。');
+    try {
+      const salt = b64ToBytes(payload.salt);
+      const iv = b64ToBytes(payload.iv);
+      const cipherBytes = b64ToBytes(payload.ciphertext);
+      const key = await deriveKey(password, salt, payload.iter || 150000);
+      const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+      return JSON.parse(new TextDecoder().decode(plainBuf));
+    } catch {
+      throw new Error('パスワードが違うか、ファイルが破損しています。');
+    }
+  }
+
+  return { encryptData, decryptData };
+})();
+
 window.SmartGansho.Storage = (() => {
   const { Config } = window.SmartGansho;
 
@@ -18,7 +97,14 @@ window.SmartGansho.Storage = (() => {
   function loadInitialSettings() {
     if (localStorage.getItem(Config.KEY_DARK) === 'true') document.documentElement.classList.add('dark');
     if (localStorage.getItem(Config.KEY_FONT) === 'large') document.documentElement.classList.add('text-large');
-    return localStorage.getItem(Config.KEY_GRAD_YM) || getDefaultGradYm();
+    return {
+      graduationYm: localStorage.getItem(Config.KEY_GRAD_YM) || getDefaultGradYm(),
+      saveMode: localStorage.getItem(Config.KEY_SAVE_MODE) || 'mode1',
+    };
+  }
+
+  function setSaveMode(mode) {
+    localStorage.setItem(Config.KEY_SAVE_MODE, mode);
   }
 
   function loadReports(graduationYm) {
@@ -84,6 +170,7 @@ window.SmartGansho.Storage = (() => {
     getDefaultGradYm,
     isGradExpired,
     loadInitialSettings,
+    setSaveMode,
     loadReports,
     saveTextReports,
     clearAllReports,
@@ -93,7 +180,7 @@ window.SmartGansho.Storage = (() => {
 })();
 
 window.SmartGansho.Exporter = (() => {
-  const { Config, Utils } = window.SmartGansho;
+  const { Config, Utils, CryptoVault } = window.SmartGansho;
 
   const crcTable = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -218,5 +305,20 @@ window.SmartGansho.Exporter = (() => {
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }), `高校入試_調査書データ_${new Date().toISOString().slice(0, 10)}.json`);
   }
 
-  return { exportXlsx, exportCsv, exportJson };
+  async function exportEncryptedFile(reports, graduationYm, password) {
+    const textOnly = reports.map((r) => ({ ...r, imageDataUrl: '' }));
+    const encryptedPayload = await CryptoVault.encryptData({ records: textOnly }, password);
+    const wrapper = {
+      format: 'smart_gansho_vault_v1',
+      graduationYm,
+      exportedAt: new Date().toISOString(),
+      encryptedPayload,
+    };
+    downloadBlob(
+      new Blob([JSON.stringify(wrapper, null, 2)], { type: 'application/json;charset=utf-8' }),
+      `スマート願書_暗号化名簿_${new Date().toISOString().slice(0, 10)}.sgansho`,
+    );
+  }
+
+  return { exportXlsx, exportCsv, exportJson, exportEncryptedFile };
 })();
