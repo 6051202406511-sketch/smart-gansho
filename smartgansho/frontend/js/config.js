@@ -4,6 +4,7 @@ window.SmartGansho.Config = {
   SUBJECTS: ['国語', '社会', '数学', '理科', '音楽', '美術', '保健体育', '技術・家庭', '外国語(英語)'],
   KEY_REPORTS: 'smart_gansho_text_reports',
   KEY_GRAD_YM: 'smart_gansho_graduation_ym',
+  KEY_SAVE_MODE: 'smart_gansho_save_mode',
   KEY_DARK: 'highschool_ocr_dark_mode',
   KEY_FONT: 'highschool_ocr_font_size',
   API_BASE: window.location.protocol.startsWith('http')
