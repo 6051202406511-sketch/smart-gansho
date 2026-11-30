@@ -1,0 +1,725 @@
+(() => {
+  const { Config, Utils, Storage, Exporter, MaskEditor } = window.SmartGansho;
+
+  const state = {
+    step: 1,
+    stagedDocs: [],
+    selectedStagedId: null,
+    reports: [],
+    selectedReportId: null,
+    isMaskMode: true,
+    zoom: 1,
+    rotate: 0,
+    filterMode: 'all',
+    searchTerm: '',
+    graduationYm: Storage.loadInitialSettings(),
+    timerId: null,
+    elapsed: 0,
+  };
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), 4000);
+  }
+
+  function renderHeader() {
+    document.getElementById('btnDarkMode').textContent = document.documentElement.classList.contains('dark') ? 'ライトモード' : 'ダークモード';
+    document.getElementById('btnFontSize').textContent = document.documentElement.classList.contains('text-large') ? '文字サイズ: 大きめ' : '文字サイズ: 標準';
+
+    const total = state.reports.length;
+    const confirmed = state.reports.filter((r) => r.isConfirmed).length;
+    const pct = total === 0 ? 0 : Math.round((confirmed / total) * 100);
+
+    [1, 2, 3].forEach((n) => {
+      const btn = document.getElementById('stepBtn' + n);
+      btn.classList.remove('active', 'done');
+      if (state.step === n) btn.classList.add('active');
+      else if (n === 1 && total > 0) btn.classList.add('done');
+      else if (n === 2 && total > 0 && confirmed === total) btn.classList.add('done');
+    });
+
+    document.getElementById('stepBadge1').textContent = state.stagedDocs.length > 0 ? `${state.stagedDocs.length}件待機` : (total > 0 ? '✓ 完了' : '準備');
+    document.getElementById('stepBadge2').textContent = `${confirmed}/${total}名`;
+    document.getElementById('overallBar').style.width = `${pct}%`;
+    document.getElementById('overallPercent').textContent = `達成率 ${pct}%`;
+    document.getElementById('overallText').textContent = total === 0
+      ? `現在の状態：書類待ち（待機 ${state.stagedDocs.length}件）`
+      : `全体の確認進捗： ${total}名中 ${confirmed}名 確認完了（残り ${total - confirmed}名）`;
+
+    document.getElementById('viewStep1').classList.toggle('hidden', state.step !== 1);
+    document.getElementById('viewStep2').classList.toggle('hidden', state.step !== 2);
+    document.getElementById('viewStep3').classList.toggle('hidden', state.step !== 3);
+  }
+
+  function updateApprovalState() {
+    const chks = Array.from(document.querySelectorAll('.approval-chk'));
+    const ok = chks.every((c) => c.checked);
+    document.getElementById('btnStartOcr').disabled = !ok || state.stagedDocs.length === 0;
+  }
+
+  function renderStep1() {
+    const go2 = document.getElementById('btnGoStep2From1');
+    go2.classList.toggle('hidden', state.reports.length === 0);
+    go2.textContent = `確認画面へ進む（${state.reports.length}名） →`;
+
+    const area = document.getElementById('stagingArea');
+    area.classList.toggle('hidden', state.stagedDocs.length === 0);
+    if (state.stagedDocs.length === 0) return;
+
+    document.getElementById('stagedTitle').textContent = `読み取り前の準備・黒塗りマスキング（${state.stagedDocs.length}件）`;
+    document.getElementById('btnStartOcr').textContent = `読み取り開始（${state.stagedDocs.length}件）`;
+    updateApprovalState();
+
+    const listEl = document.getElementById('stagedList');
+    listEl.innerHTML = '';
+    state.stagedDocs.forEach((doc, idx) => {
+      const div = document.createElement('div');
+      div.className = 'list-item' + (doc.id === state.selectedStagedId ? ' selected' : '');
+      div.innerHTML = `<div style="min-width:0; flex:1;"><strong>${idx + 1}. ${Utils.escapeHtml(doc.fileName)}</strong><div style="font-size:0.75rem; color:var(--muted);">黒塗り: ${doc.redactions.length}か所</div></div>`;
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'btn'; del.textContent = '削除';
+      del.onclick = (e) => {
+        e.stopPropagation();
+        state.stagedDocs = state.stagedDocs.filter((d) => d.id !== doc.id);
+        if (state.selectedStagedId === doc.id) state.selectedStagedId = state.stagedDocs[0]?.id || null;
+        renderAll();
+      };
+      div.onclick = () => { state.selectedStagedId = doc.id; renderStep1(); };
+      div.appendChild(del);
+      listEl.appendChild(div);
+    });
+
+    const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId) || state.stagedDocs[0];
+    document.getElementById('maskPreviewImg').src = cur.rawDataUrl;
+    const layer = document.getElementById('maskBoxesLayer');
+    layer.innerHTML = '';
+    cur.redactions.forEach((rect) => {
+      const b = document.createElement('div');
+      b.className = 'mask-rect';
+      b.style.left = `${rect.x * 100}%`;
+      b.style.top = `${rect.y * 100}%`;
+      b.style.width = `${rect.width * 100}%`;
+      b.style.height = `${rect.height * 100}%`;
+      layer.appendChild(b);
+    });
+    document.getElementById('btnToggleMask').textContent = `黒塗りで隠す ${state.isMaskMode ? '（入）' : '（切）'}`;
+    document.getElementById('maskSurface').style.cursor = state.isMaskMode ? 'crosshair' : 'default';
+  }
+
+  function renderStep2() {
+    const empty = state.reports.length === 0;
+    document.getElementById('step2Empty').classList.toggle('hidden', !empty);
+    document.getElementById('step2Content').classList.toggle('hidden', empty);
+    if (empty) return;
+
+    const tabsEl = document.getElementById('reportTabs');
+    tabsEl.innerHTML = '';
+    state.reports.forEach((r, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn' + (r.id === state.selectedReportId ? ' btn-primary' : '');
+      b.textContent = `${i + 1}. ${r.studentInfo.name || r.fileName} ${r.isConfirmed ? '✓' : '⚠'}`;
+      b.onclick = () => { state.selectedReportId = r.id; state.zoom = 1; state.rotate = 0; renderStep2(); };
+      tabsEl.appendChild(b);
+    });
+
+    const rep = state.reports.find((r) => r.id === state.selectedReportId) || state.reports[0];
+    state.selectedReportId = rep.id;
+    const uncertain = Storage.detectUncertain(rep);
+
+    document.getElementById('verifyTitle').textContent =
+      `読み取り内容の確認・修正（${rep.isConfirmed ? '確認完了' : '未確認'}）`;
+
+    const alertBox = document.getElementById('reviewAlertBox');
+    const alerts = [...(rep.reviewAlerts || [])];
+    if (uncertain.size > 0 || alerts.length > 0) {
+      alertBox.classList.remove('hidden');
+      alertBox.innerHTML = `<strong>薄い黄色の項目（要確認 ${uncertain.size}か所）を原本と見比べて確認してください</strong>` +
+        (alerts.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${alerts.map((a) => `<li>${Utils.escapeHtml(a)}</li>`).join('')}</ul>` : '');
+    } else {
+      alertBox.classList.add('hidden');
+    }
+
+    const vImg = document.getElementById('verifyImage');
+    const noImg = document.getElementById('verifyNoImage');
+    if (rep.imageDataUrl) {
+      vImg.src = rep.imageDataUrl;
+      vImg.classList.remove('hidden');
+      noImg.classList.add('hidden');
+      vImg.style.transform = `scale(${state.zoom}) rotate(${state.rotate}deg)`;
+    } else {
+      vImg.classList.add('hidden');
+      noImg.classList.remove('hidden');
+    }
+
+    document.querySelectorAll('#viewStep2 .field[data-f]').forEach((el) => {
+      const key = el.getAttribute('data-f');
+      const isW = uncertain.has(key);
+      el.classList.toggle('warn', isW);
+      const lbl = el.querySelector('label');
+      const oldTag = lbl.querySelector('.warn-tag');
+      if (oldTag) oldTag.remove();
+      if (isW) {
+        const sp = document.createElement('span');
+        sp.className = 'warn-tag'; sp.textContent = '⚠ 要確認';
+        lbl.appendChild(sp);
+      }
+    });
+
+    document.getElementById('f_name').value = rep.studentInfo.name || '';
+    document.getElementById('f_nameKana').value = rep.studentInfo.nameKana || '';
+    document.getElementById('f_birthDate').value = rep.studentInfo.birthDate || '';
+    document.getElementById('f_middleSchoolName').value = rep.studentInfo.middleSchoolName || '';
+    document.getElementById('f_examNumber').value = rep.studentInfo.examNumber || '';
+    document.getElementById('f_gender').value = rep.studentInfo.gender || '未記載';
+    document.getElementById('f_club').value = rep.activities.clubActivity || '';
+    document.getElementById('f_council').value = rep.activities.studentCouncil || '';
+    document.getElementById('f_reason').value = rep.remarks.recommendationReason || '';
+    document.getElementById('f_notes').value = rep.remarks.comprehensiveNotes || '';
+
+    const attBody = document.getElementById('attendanceBody');
+    attBody.innerHTML = '';
+    [['grade1', '1年'], ['grade2', '2年'], ['grade3', '3年']].forEach(([gk, label]) => {
+      const g = rep.attendance[gk];
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><strong>${label}</strong></td>
+        <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
+        <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
+        <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
+        <td><input type="text" value="${Utils.escapeHtml(g.reason)}"></td>`;
+      const ins = tr.querySelectorAll('input');
+      ins[0].oninput = () => {
+        g.absentDays = Number(ins[0].value) || 0;
+        Storage.recalcReport(rep);
+        document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+        persistReports();
+      };
+      ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; persistReports(); };
+      ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; persistReports(); };
+      ins[3].oninput = () => { g.reason = ins[3].value; persistReports(); };
+      attBody.appendChild(tr);
+    });
+    document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+
+    const grBody = document.getElementById('gradesBody');
+    grBody.innerHTML = '';
+    rep.grades.forEach((sub) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${Utils.escapeHtml(sub.subject)}</td>
+        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade1 ?? ''}"></td>
+        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade2 ?? ''}"></td>
+        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade3 ?? ''}"></td>`;
+      const ins = tr.querySelectorAll('input');
+      ['grade1', 'grade2', 'grade3'].forEach((k, idx) => {
+        ins[idx].oninput = () => {
+          const v = ins[idx].value;
+          sub[k] = v === '' ? null : Math.min(5, Math.max(1, Math.round(Number(v))));
+          Storage.recalcReport(rep);
+          document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+          persistReports();
+        };
+      });
+      grBody.appendChild(tr);
+    });
+    document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+  }
+
+  function renderStep3() {
+    const total = state.reports.length;
+    const confirmed = state.reports.filter((r) => r.isConfirmed).length;
+    document.getElementById('exportSummary').textContent = `登録 ${total}名（確認完了 ${confirmed}名）· 数式インジェクション対策済みで出力`;
+
+    const q = state.searchTerm.trim().toLowerCase();
+    const list = state.reports.filter((r) => {
+      const hit = !q || [r.studentInfo.name, r.studentInfo.nameKana, r.studentInfo.middleSchoolName, r.studentInfo.examNumber]
+        .some((s) => (s || '').toLowerCase().includes(q));
+      if (!hit) return false;
+      if (state.filterMode === 'confirmed') return r.isConfirmed;
+      if (state.filterMode === 'needs_check') return !r.isConfirmed && Storage.detectUncertain(r).size > 0;
+      return true;
+    });
+
+    const tbody = document.getElementById('exportTableBody');
+    tbody.innerHTML = '';
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--muted);">該当する生徒データがありません</td></tr>';
+      return;
+    }
+
+    list.forEach((r) => {
+      const tr = document.createElement('tr');
+      const status = r.isConfirmed ? '<span style="color:var(--success);font-weight:700;">✓ 確認完了</span>'
+        : (Storage.detectUncertain(r).size > 0 ? '<span style="color:var(--warn);font-weight:700;">⚠ 要確認</span>' : '未確認');
+      tr.innerHTML = `<td>${status}</td>
+        <td>${Utils.escapeHtml(r.studentInfo.examNumber || '-')}</td>
+        <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.75rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
+        <td>${Utils.escapeHtml(r.studentInfo.middleSchoolName || '未入力')}</td>
+        <td>${r.totals.totalGrade3} / 45</td>
+        <td>${r.attendance.totalAbsentDays}日</td>
+        <td></td>`;
+      const ops = tr.lastElementChild;
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button'; editBtn.className = 'btn'; editBtn.textContent = '原本確認';
+      editBtn.onclick = () => { state.selectedReportId = r.id; state.step = 2; renderAll(); };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button'; delBtn.className = 'btn'; delBtn.style.marginLeft = '6px'; delBtn.textContent = '削除';
+      delBtn.onclick = () => { state.reports = state.reports.filter((x) => x.id !== r.id); persistReports(); renderAll(); };
+      ops.appendChild(editBtn); ops.appendChild(delBtn);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderAll() {
+    renderHeader();
+    if (state.step === 1) renderStep1();
+    if (state.step === 2) renderStep2();
+    if (state.step === 3) renderStep3();
+  }
+
+  function persistReports() {
+    const res = Storage.saveTextReports(state.reports, state.graduationYm);
+    if (res.expiredDeleted) {
+      state.reports = [];
+      state.selectedReportId = null;
+      showToast(`卒業時期（${state.graduationYm}）を経過したため保存データを自動削除しました。`);
+    }
+  }
+
+  function parseJsonWithRepair(rawText) {
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
+    try { return JSON.parse(cleaned); } catch {}
+    const idx = cleaned.indexOf('{');
+    if (idx < 0) throw new Error('JSON形式が見つかりませんでした');
+    let t = cleaned.slice(idx);
+    const last = t.lastIndexOf('}');
+    if (last > 0 && t.slice(last + 1).trim() && !/^[}\]]/.test(t.slice(last + 1).trim())) t = t.slice(0, last + 1);
+    const lines = t.split(/\r?\n/);
+    for (let i = 0; i < lines.length - 1; i++) {
+      const c = lines[i].trimEnd(), n = lines[i + 1].trimStart();
+      if (c && n && /("|true|false|null|\d|\}|\])$/.test(c) && /^("|{|\[)/.test(n) && !c.endsWith(',')) lines[i] = c + ',';
+    }
+    t = lines.join('\n').replace(/\}\s*\{/g, '},{').replace(/\]\s*\[/g, '],[').replace(/,\s*([}\]])/g, '$1');
+    try { return JSON.parse(t); } catch {}
+    let rep = t.replace(/,\s*$/, '');
+    const st = []; let inStr = false, esc = false;
+    for (const ch of rep) {
+      if (esc) { esc = false; continue; }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === '"') { inStr = !inStr; continue; }
+      if (!inStr) { if (ch === '{') st.push('}'); else if (ch === '[') st.push(']'); else if (ch === '}' || ch === ']') st.pop(); }
+    }
+    if (inStr) rep += '"';
+    rep = rep.replace(/,\s*$/, '');
+    while (st.length) rep += st.pop();
+    return JSON.parse(rep.replace(/,\s*([}\]])/g, '$1'));
+  }
+
+  async function callDirectOllama(base64Url, model) {
+    const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
+    const prompt = `日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、JSON形式のみで出力してください。推測・捏造は禁止です。
+
+【重要な読み取りルール】
+1. 出欠の記録（第1学年・第2学年・第3学年）に書かれている「欠席日数」「遅刻」「早退」「理由」の数値を必ず1学年ずつ正確に読み取り、attendance.grade1 / grade2 / grade3 に入れてください。
+2. 各教科の評定は記載のある学年（grade1 / grade2 / grade3）に1〜5の整数を入れてください（第3学年のみならgrade3に入れ、他はnull）。
+3. 特別活動・部活動・資格等は activities、志望理由・総合所見は remarks に入れてください。
+
+【出力JSON】
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"activities":{"clubActivity":"","studentCouncil":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"uncertainFields":[],"reviewAlerts":[]}
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のあるもののみ。JSON以外は絶対に出力しないでください。`;
+
+    const doFetch = (useThinkFalse) => {
+      const body = {
+        model, stream: false, keep_alive: '30m',
+        options: { temperature: 0.0, num_ctx: 4096, num_predict: 2048 },
+        messages: [{ role: 'user', content: prompt, images: [cleanB64] }],
+      };
+      if (useThinkFalse) body.think = false;
+      return fetch('http://localhost:11434/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+    };
+
+    const tryThink = !model.includes('instruct') && (model.startsWith('gemma4') || model.startsWith('qwen3'));
+    let res = await doFetch(tryThink);
+    if (res.status === 400 && tryThink) {
+      const txt = await res.text().catch(() => '');
+      if (txt.toLowerCase().includes('thinking')) res = await doFetch(false);
+    }
+    if (!res.ok) throw new Error(res.status === 403 ? 'アクセス拒否(403): OLLAMA_ORIGINS=* または start_windows.bat から起動してください' : `Ollamaエラー(${res.status})`);
+    const json = await res.json();
+    const content = (json?.message?.content || '').trim() || (json?.message?.thinking || '').trim();
+    if (!content) throw new Error('Ollamaから空の応答が返されました');
+    return parseJsonWithRepair(content);
+  }
+
+  async function callBackendServer(base64Url, engineMode, model) {
+    const blob = Utils.dataUrlToBlob(base64Url);
+    const form = new FormData();
+    form.append('file', blob, 'masked_doc.jpg');
+    form.append('engine', engineMode === 'server_ndlocr' ? 'ndlocr' : (engineMode === 'server_ollama' ? 'ollama' : 'auto'));
+    form.append('ollama_model', model || '');
+
+    const res = await fetch(`${Config.API_BASE}/api/ocr`, { method: 'POST', body: form });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.detail || `サーバーエラー (${res.status})`);
+    return json.structured || json;
+  }
+
+  async function runAiOcr(base64Url) {
+    const mode = document.getElementById('aiEngineSelect').value;
+    const model = document.getElementById('ollamaModelSelect').value;
+
+    if (mode === 'direct_ollama') {
+      return await callDirectOllama(base64Url, model);
+    }
+    if (mode === 'server_ndlocr' || mode === 'server_ollama') {
+      return await callBackendServer(base64Url, mode, model);
+    }
+    try {
+      return await callBackendServer(base64Url, 'auto', model);
+    } catch (serverErr) {
+      if (serverErr.name === 'TypeError') {
+        return await callDirectOllama(base64Url, model);
+      }
+      throw serverErr;
+    }
+  }
+
+  function pickAttGrade(attRaw, gradeNum) {
+    if (!attRaw) return null;
+    if (Array.isArray(attRaw)) {
+      return attRaw.find((item) => String(item?.grade ?? item?.学年 ?? item?.name ?? '').includes(String(gradeNum))) || null;
+    }
+    if (typeof attRaw === 'object') {
+      const keys = [`grade${gradeNum}`, `grade_${gradeNum}`, `year${gradeNum}`, `第${gradeNum}学年`, `${gradeNum}年`, `${gradeNum}学年`, String(gradeNum)];
+      for (const k of keys) {
+        if (attRaw[k] && typeof attRaw[k] === 'object') return attRaw[k];
+      }
+    }
+    return null;
+  }
+
+  function normAtt(a) {
+    if (!a || typeof a !== 'object') return { absentDays: 0, lateCount: 0, earlyLeaveCount: 0, reason: '' };
+    const absent = a.absentDays ?? a.absent ?? a.absence ?? a['欠席日数'] ?? a['欠席'];
+    const late = a.lateCount ?? a.late ?? a['遅刻回数'] ?? a['遅刻'];
+    const early = a.earlyLeaveCount ?? a.earlyLeave ?? a.early ?? a['早退回数'] ?? a['早退'];
+    const reason = a.reason ?? a['主な理由'] ?? a['理由'] ?? a['欠席理由'] ?? '';
+    return {
+      absentDays: Utils.extractInt(absent),
+      lateCount: Utils.extractInt(late),
+      earlyLeaveCount: Utils.extractInt(early),
+      reason: String(reason || '').trim(),
+    };
+  }
+
+  function normalizeReport(raw, doc, imgUrl, fallbackMsg) {
+    const attSource = raw?.attendance || raw?.出欠 || raw?.出欠の記録;
+    const grades = Config.SUBJECTS.map((sub) => {
+      const f = Array.isArray(raw?.grades) ? raw.grades.find((g) => g?.subject && (g.subject === sub || g.subject.includes(sub.slice(0, 2)))) : null;
+      const toG = (v) => {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n) : null;
+      };
+      return { subject: sub, grade1: toG(f?.grade1), grade2: toG(f?.grade2), grade3: toG(f?.grade3) };
+    });
+    const alerts = Array.isArray(raw?.reviewAlerts) ? [...raw.reviewAlerts] : [];
+    if (fallbackMsg) alerts.unshift(`手入力確認モードで開きました（理由: ${fallbackMsg}）`);
+
+    return Storage.recalcReport({
+      id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      fileName: doc.fileName,
+      imageDataUrl: imgUrl,
+      isConfirmed: false,
+      uncertainFields: Array.isArray(raw?.uncertainFields) ? raw.uncertainFields : [],
+      reviewAlerts: alerts,
+      studentInfo: {
+        examNumber: String(raw?.studentInfo?.examNumber || '').trim(),
+        name: String(raw?.studentInfo?.name || '').trim(),
+        nameKana: String(raw?.studentInfo?.nameKana || '').trim(),
+        gender: ['男子', '女子', 'その他', '未記載'].includes(raw?.studentInfo?.gender) ? raw.studentInfo.gender : '未記載',
+        birthDate: String(raw?.studentInfo?.birthDate || '').trim(),
+        middleSchoolName: String(raw?.studentInfo?.middleSchoolName || '').trim(),
+      },
+      attendance: {
+        grade1: normAtt(pickAttGrade(attSource, 1)),
+        grade2: normAtt(pickAttGrade(attSource, 2)),
+        grade3: normAtt(pickAttGrade(attSource, 3)),
+        totalAbsentDays: 0,
+        hasAttendanceAlert: false,
+      },
+      grades,
+      totals: { totalGrade1: 0, totalGrade2: 0, totalGrade3: 0, grandTotal: 0 },
+      activities: {
+        clubActivity: String(raw?.activities?.clubActivity || '').trim(),
+        studentCouncil: String(raw?.activities?.studentCouncil || '').trim(),
+      },
+      remarks: {
+        recommendationReason: String(raw?.remarks?.recommendationReason || '').trim(),
+        comprehensiveNotes: String(raw?.remarks?.comprehensiveNotes || '').trim(),
+      },
+    });
+  }
+
+  // --- イベント配線 ---
+  document.getElementById('btnDarkMode').onclick = () => {
+    document.documentElement.classList.toggle('dark');
+    localStorage.setItem(Config.KEY_DARK, String(document.documentElement.classList.contains('dark')));
+    renderHeader();
+  };
+  document.getElementById('btnFontSize').onclick = () => {
+    document.documentElement.classList.toggle('text-large');
+    localStorage.setItem(Config.KEY_FONT, document.documentElement.classList.contains('text-large') ? 'large' : 'standard');
+    renderHeader();
+  };
+  [1, 2, 3].forEach((n) => {
+    document.getElementById('stepBtn' + n).onclick = () => { state.step = n; renderAll(); };
+  });
+  document.getElementById('btnBackTo1').onclick = () => { state.step = 1; renderAll(); };
+  document.getElementById('btnGoStep2From1').onclick = () => { state.step = 2; renderAll(); };
+  document.getElementById('btnGoStep3From2').onclick = () => { state.step = 3; renderAll(); };
+
+  document.getElementById('btnCheckOllama').onclick = async () => {
+    const st = document.getElementById('ollamaStatusText');
+    const model = document.getElementById('ollamaModelSelect').value;
+    st.textContent = '確認中...';
+    try {
+      const srvRes = await fetch(`${Config.API_BASE}/api/status`);
+      if (srvRes.ok) {
+        const srv = await srvRes.json();
+        const parts = [];
+        if (srv.ndlocr_available) parts.push('NDLOCR-Lite(CPU): OK');
+        if (srv.ollama_available) {
+          const has = (srv.ollama_models || []).some((m) => m.startsWith(model));
+          parts.push(has ? `Ollama: OK (${model})` : `Ollama接続OK (${model}未取得)`);
+        }
+        st.textContent = parts.length ? `✓ サーバー接続 (${parts.join(' / ')})` : '⚠ サーバー起動中（OCR未導入）';
+        return;
+      }
+    } catch {}
+
+    try {
+      const r = await fetch('http://localhost:11434/api/tags');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      const has = (d.models || []).some((m) => m.name.startsWith(model));
+      st.textContent = has ? `✓ Ollama直接接続OK (${model})` : `⚠ Ollama接続OKだが「${model}」未取得`;
+    } catch {
+      st.textContent = '✕ 未接続（start_windows.bat または Ollama起動を確認）';
+    }
+  };
+
+  function addImageFiles(files) {
+    Array.from(files).filter((f) => f.type.startsWith('image/')).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const doc = {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          fileName: file.name,
+          rawDataUrl: String(reader.result),
+          redactions: [],
+        };
+        state.stagedDocs.push(doc);
+        if (!state.selectedStagedId) state.selectedStagedId = doc.id;
+        renderAll();
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  document.getElementById('btnSelectFiles').onclick = () => document.getElementById('fileInput').click();
+  document.getElementById('fileInput').onchange = (e) => {
+    if (e.target.files.length) addImageFiles(e.target.files);
+    e.target.value = '';
+  };
+  const dz = document.getElementById('dropZone');
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
+  dz.ondragleave = () => dz.classList.remove('dragover');
+  dz.ondrop = (e) => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    if (e.dataTransfer.files.length) addImageFiles(e.dataTransfer.files);
+  };
+
+  document.getElementById('btnLoadSamples').onclick = () => {
+    state.stagedDocs = MaskEditor.createSampleDocs();
+    state.selectedStagedId = state.stagedDocs[0].id;
+    renderAll();
+    showToast('架空サンプル書類（3名分）を用意しました。');
+  };
+  document.querySelectorAll('.approval-chk').forEach((c) => { c.onchange = updateApprovalState; });
+
+  MaskEditor.initMaskSurface({
+    surfaceEl: document.getElementById('maskSurface'),
+    draftBoxEl: document.getElementById('maskDraftBox'),
+    getIsMaskMode: () => state.isMaskMode,
+    getSelectedDoc: () => state.stagedDocs.find((d) => d.id === state.selectedStagedId),
+    onChanged: renderStep1,
+  });
+
+  document.getElementById('btnToggleMask').onclick = () => { state.isMaskMode = !state.isMaskMode; renderStep1(); };
+  document.getElementById('btnUndoMask').onclick = () => {
+    const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId);
+    if (cur && cur.redactions.length) { cur.redactions.pop(); renderStep1(); }
+  };
+  document.getElementById('btnClearMask').onclick = () => {
+    const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId);
+    if (cur) { cur.redactions = []; renderStep1(); }
+  };
+
+  document.getElementById('btnStartOcr').onclick = async () => {
+    if (state.stagedDocs.length === 0) return;
+    const modal = document.getElementById('progressModal');
+    modal.classList.add('open');
+    state.elapsed = 0;
+    document.getElementById('progTimer').textContent = '経過時間: 0秒';
+    state.timerId = setInterval(() => {
+      state.elapsed++;
+      document.getElementById('progTimer').textContent = `経過時間: ${state.elapsed}秒`;
+    }, 1000);
+
+    let fallbackWarn = '';
+    const added = [];
+    for (let i = 0; i < state.stagedDocs.length; i++) {
+      const doc = state.stagedDocs[i];
+      document.getElementById('progCountText').textContent = `全 ${state.stagedDocs.length}件中 ${i + 1}件目を処理中`;
+      document.getElementById('progBar').style.width = `${Math.round(((i + 0.2) / state.stagedDocs.length) * 100)}%`;
+      document.getElementById('progStageText').textContent = '画像を軽量化しています...';
+      document.getElementById('mini1').textContent = '⏳ 1. 画像の軽量化・黒塗り反映';
+      document.getElementById('mini2').textContent = '○ 2. ローカルAI 文字読み取り';
+      document.getElementById('mini3').textContent = '○ 3. 項目整理・要確認チェック';
+
+      const imgUrl = await MaskEditor.prepareImage(doc.rawDataUrl, doc.redactions);
+      document.getElementById('mini1').textContent = '✓ 1. 画像の軽量化・黒塗り反映';
+      document.getElementById('mini2').textContent = '⏳ 2. ローカルAI で読み取り中...';
+      document.getElementById('progBar').style.width = `${Math.round(((i + 0.55) / state.stagedDocs.length) * 100)}%`;
+      document.getElementById('progStageText').textContent = 'AIが文字を読み取っています...';
+
+      let raw = {}, msg = '';
+      try {
+        raw = await runAiOcr(imgUrl);
+      } catch (e) {
+        msg = e instanceof Error ? e.message : '接続エラー';
+        fallbackWarn = msg;
+      }
+
+      document.getElementById('mini2').textContent = '✓ 2. ローカルAI 文字読み取り';
+      document.getElementById('mini3').textContent = '✓ 3. 項目整理・要確認チェック';
+      document.getElementById('progBar').style.width = `${Math.round(((i + 1) / state.stagedDocs.length) * 100)}%`;
+      added.push(normalizeReport(raw, doc, imgUrl, msg));
+    }
+
+    clearInterval(state.timerId);
+    modal.classList.remove('open');
+    state.reports.push(...added);
+    state.selectedReportId = added[0]?.id || state.selectedReportId;
+    state.stagedDocs = [];
+    state.selectedStagedId = null;
+    persistReports();
+
+    const b1 = document.getElementById('step1Banner');
+    if (fallbackWarn) {
+      b1.textContent = `一部または全部でAIに接続できなかったため手入力確認モードで開きました（${fallbackWarn}）`;
+      b1.classList.remove('hidden');
+    } else b1.classList.add('hidden');
+
+    state.step = 2;
+    renderAll();
+    showToast(`${added.length}件の書類を読み取りました。原本と見比べて確認してください。`);
+  };
+
+  const bindField = (id, fn) => {
+    document.getElementById(id).oninput = (e) => {
+      const rep = state.reports.find((r) => r.id === state.selectedReportId);
+      if (rep) { fn(rep, e.target.value); persistReports(); }
+    };
+  };
+  bindField('f_name', (r, v) => { r.studentInfo.name = v; });
+  bindField('f_nameKana', (r, v) => { r.studentInfo.nameKana = v; });
+  bindField('f_birthDate', (r, v) => { r.studentInfo.birthDate = v; });
+  bindField('f_middleSchoolName', (r, v) => { r.studentInfo.middleSchoolName = v; });
+  bindField('f_examNumber', (r, v) => { r.studentInfo.examNumber = v; });
+  document.getElementById('f_gender').onchange = (e) => {
+    const rep = state.reports.find((r) => r.id === state.selectedReportId);
+    if (rep) { rep.studentInfo.gender = e.target.value; persistReports(); }
+  };
+  bindField('f_club', (r, v) => { r.activities.clubActivity = v; });
+  bindField('f_council', (r, v) => { r.activities.studentCouncil = v; });
+  bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; });
+  bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; });
+
+  document.getElementById('btnZoomIn').onclick = () => { state.zoom = Math.min(2.5, state.zoom + 0.25); renderStep2(); };
+  document.getElementById('btnZoomOut').onclick = () => { state.zoom = Math.max(0.5, state.zoom - 0.25); renderStep2(); };
+  document.getElementById('btnZoomReset').onclick = () => { state.zoom = 1; state.rotate = 0; renderStep2(); };
+  document.getElementById('btnRotate').onclick = () => { state.rotate = (state.rotate + 90) % 360; renderStep2(); };
+
+  document.getElementById('btnConfirmReport').onclick = () => {
+    const rep = state.reports.find((r) => r.id === state.selectedReportId);
+    if (!rep) return;
+    rep.isConfirmed = true;
+    persistReports();
+    const next = state.reports.find((r) => !r.isConfirmed);
+    if (next) { state.selectedReportId = next.id; showToast('確認完了として保存しました。次の生徒を表示します。'); }
+    else { state.step = 3; showToast('全員の確認が完了しました。名簿を出力できます。'); }
+    renderAll();
+  };
+
+  document.getElementById('graduationYm').onchange = (e) => {
+    state.graduationYm = e.target.value;
+    persistReports();
+    renderAll();
+  };
+  document.getElementById('searchInput').oninput = (e) => { state.searchTerm = e.target.value; renderStep3(); };
+  document.querySelectorAll('.filter-btn').forEach((btn) => {
+    btn.onclick = () => {
+      state.filterMode = btn.getAttribute('data-filter');
+      document.querySelectorAll('.filter-btn').forEach((b) => b.classList.toggle('btn-primary', b === btn));
+      renderStep3();
+    };
+  });
+
+  document.getElementById('btnExportXlsx').onclick = () => {
+    if (!state.reports.length) return;
+    Exporter.exportXlsx(state.reports);
+    showToast('Excel名簿（.xlsx）をダウンロードしました。');
+  };
+  document.getElementById('btnExportCsv').onclick = () => {
+    if (!state.reports.length) return;
+    Exporter.exportCsv(state.reports);
+    showToast('CSVファイルをダウンロードしました。');
+  };
+  document.getElementById('btnExportJson').onclick = () => {
+    if (!state.reports.length) return;
+    Exporter.exportJson(state.reports, state.graduationYm);
+    showToast('JSONファイルをダウンロードしました。');
+  };
+
+  const openPurge = () => document.getElementById('purgeModal').classList.add('open');
+  document.getElementById('btnPurgeOpen').onclick = openPurge;
+  document.getElementById('btnPurgeStep3').onclick = openPurge;
+  document.getElementById('btnCancelPurge').onclick = () => document.getElementById('purgeModal').classList.remove('open');
+  document.getElementById('btnConfirmPurge').onclick = () => {
+    state.stagedDocs = [];
+    state.selectedStagedId = null;
+    state.reports = [];
+    state.selectedReportId = null;
+    Storage.clearAllReports();
+    document.getElementById('purgeModal').classList.remove('open');
+    state.step = 1;
+    renderAll();
+    showToast('すべての書類画像と生徒データを消去しました。');
+  };
+
+  // --- 初期化 ---
+  document.getElementById('graduationYm').value = state.graduationYm;
+  const loaded = Storage.loadReports(state.graduationYm);
+  state.reports = loaded.reports;
+  if (state.reports.length > 0) state.selectedReportId = state.reports[0].id;
+  if (loaded.expiredDeleted) {
+    showToast(`卒業時期（${state.graduationYm}）を経過していたため保存データを自動削除しました。`);
+  }
+  renderAll();
+})();
