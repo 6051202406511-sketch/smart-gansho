@@ -1,0 +1,113 @@
+window.SmartGansho = window.SmartGansho || {};
+
+window.SmartGansho.MaskEditor = (() => {
+  function initMaskSurface({ surfaceEl, draftBoxEl, getIsMaskMode, getSelectedDoc, onChanged }) {
+    let dragStart = null;
+    let dragCurrent = null;
+
+    const getPt = (cx, cy) => {
+      const r = surfaceEl.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, r.width ? (cx - r.left) / r.width : 0)),
+        y: Math.max(0, Math.min(1, r.height ? (cy - r.top) / r.height : 0)),
+      };
+    };
+
+    surfaceEl.onpointerdown = (e) => {
+      if (!getIsMaskMode() || !getSelectedDoc()) return;
+      surfaceEl.setPointerCapture(e.pointerId);
+      dragStart = dragCurrent = getPt(e.clientX, e.clientY);
+    };
+
+    surfaceEl.onpointermove = (e) => {
+      if (!dragStart) return;
+      dragCurrent = getPt(e.clientX, e.clientY);
+      draftBoxEl.classList.remove('hidden');
+      draftBoxEl.style.left = `${Math.min(dragStart.x, dragCurrent.x) * 100}%`;
+      draftBoxEl.style.top = `${Math.min(dragStart.y, dragCurrent.y) * 100}%`;
+      draftBoxEl.style.width = `${Math.abs(dragCurrent.x - dragStart.x) * 100}%`;
+      draftBoxEl.style.height = `${Math.abs(dragCurrent.y - dragStart.y) * 100}%`;
+    };
+
+    surfaceEl.onpointerup = () => {
+      draftBoxEl.classList.add('hidden');
+      if (dragStart && dragCurrent) {
+        const w = Math.abs(dragCurrent.x - dragStart.x);
+        const h = Math.abs(dragCurrent.y - dragStart.y);
+        if (w >= 0.015 && h >= 0.015) {
+          const cur = getSelectedDoc();
+          if (cur) {
+            cur.redactions.push({
+              x: Math.min(dragStart.x, dragCurrent.x),
+              y: Math.min(dragStart.y, dragCurrent.y),
+              width: w,
+              height: h,
+            });
+          }
+        }
+      }
+      dragStart = dragCurrent = null;
+      if (onChanged) onChanged();
+    };
+  }
+
+  function prepareImage(dataUrl, redactions) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1280;
+        let w = img.width, h = img.height;
+        if (w > maxSide || h > maxSide) {
+          if (w >= h) { h = Math.round(h * maxSide / w); w = maxSide; }
+          else { w = Math.round(w * maxSide / h); h = maxSide; }
+        }
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        ctx.fillStyle = '#000000';
+        (redactions || []).forEach((r) => ctx.fillRect(r.x * w, r.y * h, r.width * w, r.height * h));
+        resolve(cv.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => reject(new Error('画像変換に失敗しました'));
+      img.src = dataUrl;
+    });
+  }
+
+  function createSampleDocs() {
+    const samples = [
+      { fileName: 'サンプル_青葉_陽太.png', no: '1001', name: '青葉 陽太', kana: 'アオバ ヨウタ', birth: '2011年5月18日', school: '星野市立 第一中学校', reason: '情報処理を学び地域に貢献したい。' },
+      { fileName: 'サンプル_高嶺_花子.png', no: '1002', name: '高嶺 花子', kana: 'タカミネ ハナコ', birth: '2011年8月12日', school: '桜ヶ丘市立 南中学校', reason: 'AIやデータ活用に興味があるため。' },
+      { fileName: 'サンプル_朝倉_健太.png', no: '1003', name: '朝倉 健太', kana: 'アサクラ ケンタ', birth: '2011年11月3日', school: '緑ヶ丘中学校', reason: 'ものづくりとプログラミングを学びたい。' },
+    ];
+    return samples.map((s, idx) => {
+      const cv = document.createElement('canvas');
+      cv.width = 760; cv.height = 520;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 520);
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 712, 472);
+      ctx.fillStyle = '#0f172a'; ctx.font = 'bold 22px sans-serif';
+      ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 68);
+      ctx.font = '18px sans-serif';
+      ctx.fillText(`受検番号: ${s.no}`, 48, 120);
+      ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 160);
+      ctx.fillText(`生年月日: ${s.birth}`, 48, 200);
+      ctx.fillText(`出身中学校: ${s.school}`, 48, 240);
+      ctx.fillText('第1学年 欠席日数 0 / 遅刻 1', 48, 285);
+      ctx.fillText('第2学年 欠席日数 2 / 遅刻 0', 48, 315);
+      ctx.fillText('第3学年 欠席日数 1 / 遅刻 0', 48, 345);
+      ctx.fillText('3年評定: 国語4 社会4 数学5 理科4 音楽3 美術4 保体4 技家4 英語5', 48, 390);
+      ctx.fillText(`志望理由: ${s.reason}`, 48, 435);
+      return {
+        id: `smp-${Date.now()}-${idx}`,
+        fileName: s.fileName,
+        rawDataUrl: cv.toDataURL('image/png'),
+        redactions: [],
+      };
+    });
+  }
+
+  return { initMaskSurface, prepareImage, createSampleDocs };
+})();
