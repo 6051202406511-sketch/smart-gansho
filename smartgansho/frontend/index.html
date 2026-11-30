@@ -68,7 +68,7 @@
         </select>
         <span id="ollamaStatusText" class="status-hint">未確認</span>
       </div>
-     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button id="btnOpenInstallModal" type="button" class="btn btn-primary">AI自動インストール</button>
         <button id="btnCheckOllama" type="button" class="btn">AI接続テスト</button>
       </div>
@@ -76,11 +76,14 @@
 
     <div id="dropZone" class="drop-zone">
       <input id="fileInput" type="file" accept="image/*" multiple class="hidden" />
+      <input id="resumeFileInput" type="file" accept=".sgansho,.json" class="hidden" />
       <h2 style="margin-top:0;">調査書・生徒報告書・入学願書を入れてください</h2>
       <p style="color:var(--muted); font-size:0.9rem;">画像（JPEG / PNG / WebP）をここにドラッグ＆ドロップするか、ボタンから選んでください。</p>
       <div class="drop-actions">
         <button id="btnSelectFiles" type="button" class="btn btn-primary">書類の写真を選ぶ</button>
         <button id="btnLoadSamples" type="button" class="btn">サンプル書類で試す（3名分）</button>
+        <button id="btnResumeFile" type="button" class="btn">暗号化ファイルから再開</button>
+        <button id="btnResumeVaultFrom1" type="button" class="btn hidden">専用フォルダから再開</button>
         <button id="btnGoStep2From1" type="button" class="btn btn-success hidden">確認画面へ進む</button>
       </div>
     </div>
@@ -136,7 +139,7 @@
     <div id="step2Content" class="hidden">
       <div class="card step2-topbar">
         <div id="reportTabs" class="report-tabs"></div>
-        <button id="btnGoStep3From2" type="button" class="btn btn-primary">③ 名簿出力へ進む</button>
+        <button id="btnGoStep3From2" type="button" class="btn btn-primary">③ 名簿出力・保存へ進む</button>
       </div>
 
       <div id="reviewAlertBox" class="banner-warn hidden"></div>
@@ -223,15 +226,56 @@
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <button id="btnExportXlsx" type="button" class="btn btn-success">Excel (.xlsx)</button>
         <button id="btnExportCsv" type="button" class="btn">CSV (.csv)</button>
-        <button id="btnExportJson" type="button" class="btn btn-primary">JSON (.json)</button>
+        <button id="btnExportJson" type="button" class="btn">JSON (.json)</button>
         <button id="btnPurgeStep3" type="button" class="btn btn-danger">全データ消去</button>
+      </div>
+    </div>
+
+    <!-- 保存方式の選択パネル（第1位 / 第2位 両対応） -->
+    <div class="card">
+      <h3 style="margin:0 0 10px; font-size:1rem;">名簿の保存方式を選ぶ（両方から選択できます）</h3>
+      <div style="display:grid; grid-template-columns:1fr; gap:10px;">
+        <label class="check-box" style="align-items:flex-start;">
+          <input type="radio" name="saveMode" value="mode1" checked />
+          <div style="flex:1;">
+            <strong>【第1位・推奨】作業中のみ一時保持し、指定場所へ暗号化ファイル保存 → 作業後に全消去</strong>
+            <div style="font-size:0.78rem; color:var(--muted); font-weight:normal; margin-top:2px;">
+              共有パソコンでも安心です。校内専用フォルダや暗号化USBにパスワード付きファイル（.sgansho）として保存し、終わったら「全データ消去」で画面を空にできます。
+            </div>
+            <div id="mode1Panel" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+              <button id="btnExportEncrypted" type="button" class="btn btn-primary">暗号化ファイル (.sgansho) で保存</button>
+              <button id="btnImportEncrypted" type="button" class="btn">暗号化ファイルから読み込む</button>
+            </div>
+          </div>
+        </label>
+
+        <label class="check-box" style="align-items:flex-start;">
+          <input type="radio" name="saveMode" value="mode2" />
+          <div style="flex:1;">
+            <strong>【第2位・専用PC向け】OSの専用ローカル領域（クラウド同期外）に暗号化して自動保存</strong>
+            <div style="font-size:0.78rem; color:var(--muted); font-weight:normal; margin-top:2px;">
+              OneDrive等のクラウドに同期されない、ログイン本人専用のローカル領域に暗号化して保存します（卒業時期を越えるとファイルも自動削除されます）。
+            </div>
+            <div id="mode2Panel" style="margin-top:8px; background:var(--card-sub); padding:10px; border-radius:8px;">
+              <div style="font-size:0.78rem; margin-bottom:6px;">
+                保存先：<code id="vaultPathText">（サーバー起動時に表示されます）</code>
+              </div>
+              <div id="vaultStatusText" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;">未確認</div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button id="btnVaultSaveNow" type="button" class="btn btn-primary">合言葉を設定して暗号化保存</button>
+                <button id="btnVaultLoadNow" type="button" class="btn">専用フォルダから復元</button>
+                <button id="btnVaultDeleteNow" type="button" class="btn btn-danger">専用フォルダを削除</button>
+              </div>
+            </div>
+          </div>
+        </label>
       </div>
     </div>
 
     <div class="banner-info grad-banner">
       <div>
         <strong>卒業時期による自動削除設定（元画像は保存せずテキストのみ一時保持）</strong><br />
-        <span style="font-size:0.8rem;">設定した卒業月の翌月を過ぎると保存データを自動削除します。（過去の月を選ぶと自動削除をすぐ試せます）</span>
+        <span style="font-size:0.8rem;">設定した卒業月の翌月を過ぎると、ブラウザ内および専用フォルダ内のデータを自動削除します。</span>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
         <label for="graduationYm" style="font-weight:700; font-size:0.85rem;">卒業時期:</label>
@@ -283,11 +327,36 @@
   <div class="modal-card">
     <h3 style="margin-top:0; color:var(--danger);">すべてのデータを消去しますか？</h3>
     <p style="font-size:0.88rem; color:var(--muted);">
-      読み込んだ書類画像・生徒データ・一時保存テキストをすべて消去します。Excel 等の保存が終わってから実行してください。
+      読み込んだ書類画像・生徒データ・一時保存テキストを消去します。Excel 等の保存が終わってから実行してください。
     </p>
+    <label class="check-box" style="margin-top:10px;">
+      <input id="chkPurgeVault" type="checkbox" checked />
+      <span>専用ローカルフォルダ（方式2）の暗号化ファイルも同時に削除する</span>
+    </label>
     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
       <button id="btnCancelPurge" type="button" class="btn">キャンセル</button>
       <button id="btnConfirmPurge" type="button" class="btn btn-danger">消去して終了</button>
+    </div>
+  </div>
+</div>
+
+<!-- 暗号化パスワード入力モーダル -->
+<div id="vaultPassModal" class="modal-bg">
+  <div class="modal-card" style="max-width:440px;">
+    <h3 id="vaultPassTitle" style="margin-top:0;">暗号化パスワードを入力</h3>
+    <p id="vaultPassDesc" style="font-size:0.85rem; color:var(--muted);"></p>
+    <div class="field" style="margin-bottom:10px;">
+      <label for="vaultPassInput">パスワード（合言葉）</label>
+      <input id="vaultPassInput" type="password" autocomplete="off" />
+    </div>
+    <div id="vaultPassConfirmWrap" class="field hidden" style="margin-bottom:10px;">
+      <label for="vaultPassConfirmInput">パスワード（確認のためもう一度）</label>
+      <input id="vaultPassConfirmInput" type="password" autocomplete="off" />
+    </div>
+    <div id="vaultPassError" class="banner-warn hidden"></div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+      <button id="btnVaultPassCancel" type="button" class="btn">キャンセル</button>
+      <button id="btnVaultPassSubmit" type="button" class="btn btn-primary">実行する</button>
     </div>
   </div>
 </div>
@@ -339,6 +408,6 @@
     </div>
   </div>
 </div>
-  
+
 </body>
 </html>
