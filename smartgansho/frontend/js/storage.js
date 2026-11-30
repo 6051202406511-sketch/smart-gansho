@@ -1,0 +1,222 @@
+window.SmartGansho = window.SmartGansho || {};
+
+window.SmartGansho.Storage = (() => {
+  const { Config } = window.SmartGansho;
+
+  function getDefaultGradYm() {
+    const d = new Date();
+    const y = d.getMonth() >= 3 ? d.getFullYear() + 1 : d.getFullYear();
+    return `${y}-03`;
+  }
+
+  function isGradExpired(ym) {
+    const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
+    if (!m) return false;
+    return Date.now() >= new Date(Number(m[1]), Number(m[2]), 1, 0, 0, 0).getTime();
+  }
+
+  function loadInitialSettings() {
+    if (localStorage.getItem(Config.KEY_DARK) === 'true') document.documentElement.classList.add('dark');
+    if (localStorage.getItem(Config.KEY_FONT) === 'large') document.documentElement.classList.add('text-large');
+    return localStorage.getItem(Config.KEY_GRAD_YM) || getDefaultGradYm();
+  }
+
+  function loadReports(graduationYm) {
+    if (isGradExpired(graduationYm)) {
+      localStorage.removeItem(Config.KEY_REPORTS);
+      return { reports: [], expiredDeleted: true };
+    }
+    try {
+      const raw = localStorage.getItem(Config.KEY_REPORTS);
+      return { reports: raw ? JSON.parse(raw) : [], expiredDeleted: false };
+    } catch {
+      return { reports: [], expiredDeleted: false };
+    }
+  }
+
+  function saveTextReports(reports, graduationYm) {
+    localStorage.setItem(Config.KEY_GRAD_YM, graduationYm);
+    if (isGradExpired(graduationYm)) {
+      localStorage.removeItem(Config.KEY_REPORTS);
+      return { expiredDeleted: reports.length > 0 };
+    }
+    if (reports.length === 0) {
+      localStorage.removeItem(Config.KEY_REPORTS);
+      return { expiredDeleted: false };
+    }
+    try {
+      const textOnly = reports.map((r) => ({ ...r, imageDataUrl: '' }));
+      localStorage.setItem(Config.KEY_REPORTS, JSON.stringify(textOnly));
+    } catch {}
+    return { expiredDeleted: false };
+  }
+
+  function clearAllReports() {
+    localStorage.removeItem(Config.KEY_REPORTS);
+  }
+
+  function recalcReport(r) {
+    let t1 = 0, t2 = 0, t3 = 0;
+    r.grades.forEach((g) => {
+      t1 += Number(g.grade1) || 0;
+      t2 += Number(g.grade2) || 0;
+      t3 += Number(g.grade3) || 0;
+    });
+    r.totals = { totalGrade1: t1, totalGrade2: t2, totalGrade3: t3, grandTotal: t1 + t2 + t3 };
+    const a1 = Number(r.attendance.grade1.absentDays) || 0;
+    const a2 = Number(r.attendance.grade2.absentDays) || 0;
+    const a3 = Number(r.attendance.grade3.absentDays) || 0;
+    r.attendance.totalAbsentDays = a1 + a2 + a3;
+    r.attendance.hasAttendanceAlert = r.attendance.totalAbsentDays >= 30 || a3 >= 15;
+    return r;
+  }
+
+  function detectUncertain(r) {
+    const set = new Set(r.uncertainFields || []);
+    if (!r.studentInfo.name) set.add('studentInfo.name');
+    if (!r.studentInfo.nameKana) set.add('studentInfo.nameKana');
+    if (!r.studentInfo.birthDate) set.add('studentInfo.birthDate');
+    if (!r.studentInfo.middleSchoolName) set.add('studentInfo.middleSchoolName');
+    return set;
+  }
+
+  return {
+    getDefaultGradYm,
+    isGradExpired,
+    loadInitialSettings,
+    loadReports,
+    saveTextReports,
+    clearAllReports,
+    recalcReport,
+    detectUncertain,
+  };
+})();
+
+window.SmartGansho.Exporter = (() => {
+  const { Config, Utils } = window.SmartGansho;
+
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  function crc32(b) {
+    let c = 0xffffffff;
+    for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function escXml(s) {
+    return String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+  function colName(idx) {
+    let s = '', n = idx + 1;
+    while (n > 0) {
+      const r = (n - 1) % 26;
+      s = String.fromCharCode(65 + r) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+  function buildSheetXml(rows) {
+    const rXml = rows.map((row, ri) => {
+      const cells = row.map((val, ci) => {
+        const ref = colName(ci) + (ri + 1);
+        if (typeof val === 'number' && Number.isFinite(val)) return `<c r="${ref}" t="n"><v>${val}</v></c>`;
+        const safe = Utils.sanitizeExcelCell(val);
+        return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escXml(safe)}</t></is></c>`;
+      }).join('');
+      return `<row r="${ri + 1}">${cells}</row>`;
+    }).join('');
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rXml}</sheetData></worksheet>`;
+  }
+  function buildZipBlob(entries) {
+    const enc = new TextEncoder();
+    const parts = [], centrals = [];
+    let offset = 0;
+    entries.forEach(({ name, content }) => {
+      const nb = enc.encode(name), db = enc.encode(content), crc = crc32(db);
+      const lh = new ArrayBuffer(30 + nb.length), lv = new DataView(lh);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true); lv.setUint16(10, 0, true); lv.setUint16(12, 0x5421, true);
+      lv.setUint32(14, crc, true); lv.setUint32(18, db.length, true); lv.setUint32(22, db.length, true);
+      lv.setUint16(26, nb.length, true); lv.setUint16(28, 0, true);
+      new Uint8Array(lh, 30).set(nb);
+      parts.push(new Uint8Array(lh), db);
+
+      const ch = new ArrayBuffer(46 + nb.length), cv = new DataView(ch);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, 0, true); cv.setUint16(14, 0x5421, true);
+      cv.setUint32(16, crc, true); cv.setUint32(20, db.length, true); cv.setUint32(24, db.length, true);
+      cv.setUint16(28, nb.length, true); cv.setUint32(42, offset, true);
+      new Uint8Array(ch, 46).set(nb);
+      centrals.push(new Uint8Array(ch));
+      offset += 30 + nb.length + db.length;
+    });
+    const cdSize = centrals.reduce((a, b) => a + b.length, 0);
+    const eocd = new ArrayBuffer(22), ev = new DataView(eocd);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...centrals, new Uint8Array(eocd)], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+  }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function exportXlsx(reports) {
+    const headers = [
+      '確認状態', '受検番号', '氏名', 'フリガナ', '生年月日', '性別', '出身中学校名', '3年内申計', '3年間総合計',
+      ...Config.SUBJECTS.flatMap((s) => [`${s}(1年)`, `${s}(2年)`, `${s}(3年)`]),
+      '1年欠席', '2年欠席', '3年欠席', '欠席合計', '部活動', '生徒会', '志望理由', '総合所見',
+    ];
+    const rows1 = [headers, ...reports.map((r) => [
+      r.isConfirmed ? '確認完了' : '未確認', r.studentInfo.examNumber, r.studentInfo.name, r.studentInfo.nameKana,
+      r.studentInfo.birthDate, r.studentInfo.gender, r.studentInfo.middleSchoolName, r.totals.totalGrade3, r.totals.grandTotal,
+      ...Config.SUBJECTS.flatMap((s) => {
+        const g = r.grades.find((x) => x.subject === s);
+        return [g?.grade1 ?? '', g?.grade2 ?? '', g?.grade3 ?? ''];
+      }),
+      r.attendance.grade1.absentDays, r.attendance.grade2.absentDays, r.attendance.grade3.absentDays, r.attendance.totalAbsentDays,
+      r.activities.clubActivity, r.activities.studentCouncil, r.remarks.recommendationReason, r.remarks.comprehensiveNotes,
+    ])];
+    const blob = buildZipBlob([
+      { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: '_rels/.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="調査書_名簿一覧" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
+      { name: 'xl/worksheets/sheet1.xml', content: buildSheetXml(rows1) },
+    ]);
+    downloadBlob(blob, `高校入試_調査書名簿_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
+  function exportCsv(reports) {
+    const rows = [
+      ['確認状態', '受検番号', '氏名', 'フリガナ', '生年月日', '出身中学校', '3年内申計', '欠席計', '志望理由', '総合所見'],
+      ...reports.map((r) => [
+        r.isConfirmed ? '確認完了' : '未確認', r.studentInfo.examNumber, r.studentInfo.name, r.studentInfo.nameKana,
+        r.studentInfo.birthDate, r.studentInfo.middleSchoolName, r.totals.totalGrade3, r.attendance.totalAbsentDays,
+        r.remarks.recommendationReason, r.remarks.comprehensiveNotes,
+      ]),
+    ];
+    const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${String(Utils.sanitizeExcelCell(c)).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `高校入試_調査書名簿_${new Date().toISOString().slice(0, 10)}.csv`);
+  }
+
+  function exportJson(reports, graduationYm) {
+    const data = {
+      exportedAt: new Date().toISOString(),
+      graduationPeriod: graduationYm,
+      records: reports.map((r) => ({ ...r, imageDataUrl: undefined })),
+    };
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }), `高校入試_調査書データ_${new Date().toISOString().slice(0, 10)}.json`);
+  }
+
+  return { exportXlsx, exportCsv, exportJson };
+})();
