@@ -68,7 +68,10 @@
         </select>
         <span id="ollamaStatusText" class="status-hint">未確認</span>
       </div>
-      <button id="btnCheckOllama" type="button" class="btn">AI接続テスト</button>
+     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button id="btnOpenInstallModal" type="button" class="btn btn-primary">AI自動インストール</button>
+        <button id="btnCheckOllama" type="button" class="btn">AI接続テスト</button>
+      </div>
     </div>
 
     <div id="dropZone" class="drop-zone">
@@ -289,5 +292,53 @@
   </div>
 </div>
 
+<!-- AI自動インストール確認モーダル -->
+<div id="installModal" class="modal-bg">
+  <div class="modal-card" style="max-width:540px;">
+    <h3 style="margin-top:0;">読み取り用AIのインストール確認</h3>
+    <p id="installLeadText" style="font-size:0.88rem; color:var(--muted);">
+      このパソコンにはまだ読み取り用のAIデータが入っていません。<br />
+      自動インストールしてもよろしいでしょうか？
+    </p>
+
+    <div id="installChoiceArea" style="display:flex; flex-direction:column; gap:10px; margin:14px 0;">
+      <label class="check-box" style="align-items:center;">
+        <input type="radio" name="installTarget" value="ollama_model" checked />
+        <div>
+          <strong id="installOllamaLabel">Ollama 用AIモデル（qwen3-vl:2b-instruct）をインストール</strong>
+          <div style="font-size:0.78rem; color:var(--muted); font-weight:normal;">
+            項目整理の精度が高いです（約1.9GB / インターネット接続が必要）
+          </div>
+          <div id="installOllamaNote" style="font-size:0.76rem; color:var(--warn);"></div>
+        </div>
+      </label>
+
+      <label class="check-box" style="align-items:center;">
+        <input type="radio" name="installTarget" value="ndlocr" />
+        <div>
+          <strong>CPU用OCR（NDLOCR-Lite）をインストール</strong>
+          <div style="font-size:0.78rem; color:var(--muted); font-weight:normal;">
+            Ollamaが無い一般の事務用PCでも文字読み取りができます
+          </div>
+        </div>
+      </label>
+    </div>
+
+    <div id="installProgressArea" class="hidden" style="margin:14px 0;">
+      <div class="bar-bg" style="height:12px; margin-bottom:8px;">
+        <div id="installBar" class="bar-fill" style="width:5%; background:var(--primary);"></div>
+      </div>
+      <div id="installStatusMsg" style="font-size:0.84rem; font-weight:700;">準備中...</div>
+    </div>
+
+    <div id="installErrorMsg" class="banner-warn hidden" style="margin-top:10px;"></div>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button id="btnInstallLater" type="button" class="btn">あとで（手入力モードで使う）</button>
+      <button id="btnInstallStart" type="button" class="btn btn-success">はい、インストールする</button>
+    </div>
+  </div>
+</div>
+  
 </body>
 </html>
