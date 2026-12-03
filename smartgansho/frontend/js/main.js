@@ -21,6 +21,11 @@
     elapsed: 0,
     installPollId: null,
     serverInfo: null,
+    cameraStream: null,
+    cameraFacing: 'environment',
+    cameraDevices: [],
+    cameraDeviceIdx: 0,
+    cameraShotCount: 0,
   };
 
   function showToast(msg) {
@@ -309,6 +314,60 @@
     if (state.step === 3) renderStep3();
   }
 
+  // --- カメラ機能（PC Webカメラ / スマホカメラ両対応） ---
+  function stopCamera() {
+    if (state.cameraStream) {
+      state.cameraStream.getTracks().forEach((t) => t.stop());
+      state.cameraStream = null;
+    }
+    const video = document.getElementById('cameraVideo');
+    if (video) video.srcObject = null;
+  }
+
+  async function startCamera(useDeviceId = false) {
+    stopCamera();
+    const errBox = document.getElementById('cameraErrorBox');
+    const errText = document.getElementById('cameraErrorText');
+    const captureBtn = document.getElementById('btnCapturePhoto');
+    errBox.classList.add('hidden');
+    captureBtn.disabled = true;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      errText.textContent = 'この接続方法ではブラウザ内のライブカメラが使えません（下のボタンから端末のカメラを使えます）。';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      const videoConstraint = useDeviceId && state.cameraDevices[state.cameraDeviceIdx]
+        ? { deviceId: { exact: state.cameraDevices[state.cameraDeviceIdx].deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        : { facingMode: { ideal: state.cameraFacing }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+
+      const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+      state.cameraStream = stream;
+
+      const video = document.getElementById('cameraVideo');
+      video.srcObject = stream;
+      await video.play();
+      captureBtn.disabled = false;
+
+      if (navigator.mediaDevices.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        state.cameraDevices = devices.filter((d) => d.kind === 'videoinput');
+      }
+    } catch (err) {
+      errText.textContent = `カメラを起動できませんでした（${err.message || err.name}）。カメラの許可を確認するか、下のボタンから端末のカメラをお使いください。`;
+      errBox.classList.remove('hidden');
+    }
+  }
+
+  function closeCameraModal() {
+    stopCamera();
+    document.getElementById('cameraModal').classList.remove('open');
+    renderAll();
+  }
+
+  // --- パスワードモーダル共通 ---
   function askPassword({ title, desc, requireConfirm }) {
     return new Promise((resolve) => {
       const modal = document.getElementById('vaultPassModal');
@@ -332,11 +391,7 @@
         document.getElementById('btnVaultPassSubmit').onclick = null;
       };
 
-      document.getElementById('btnVaultPassCancel').onclick = () => {
-        cleanup();
-        resolve(null);
-      };
-
+      document.getElementById('btnVaultPassCancel').onclick = () => { cleanup(); resolve(null); };
       document.getElementById('btnVaultPassSubmit').onclick = () => {
         const p1 = input.value;
         if (!p1 || p1.length < 4) {
@@ -864,6 +919,68 @@
     if (e.target.files.length) addImageFiles(e.target.files);
     e.target.value = '';
   };
+
+  // カメラボタン操作
+  document.getElementById('btnOpenCamera').onclick = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      document.getElementById('cameraFileInput').click();
+      return;
+    }
+    state.cameraShotCount = 0;
+    document.getElementById('cameraCapturedCount').textContent = '今回の撮影：0枚';
+    document.getElementById('cameraModal').classList.add('open');
+    await startCamera(false);
+  };
+
+  document.getElementById('btnSwitchCamera').onclick = async () => {
+    if (state.cameraDevices.length >= 2) {
+      state.cameraDeviceIdx = (state.cameraDeviceIdx + 1) % state.cameraDevices.length;
+      await startCamera(true);
+    } else {
+      state.cameraFacing = state.cameraFacing === 'environment' ? 'user' : 'environment';
+      await startCamera(false);
+    }
+  };
+
+  document.getElementById('btnCapturePhoto').onclick = () => {
+    const video = document.getElementById('cameraVideo');
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) {
+      showToast('カメラ映像の準備中です。少し待ってからもう一度押してください。');
+      return;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = vw;
+    cv.height = vh;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(video, 0, 0, vw, vh);
+
+    state.cameraShotCount += 1;
+    const timeStr = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+    const doc = {
+      id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      fileName: `カメラ撮影_${state.cameraShotCount}_${timeStr}.jpg`,
+      rawDataUrl: cv.toDataURL('image/jpeg', 0.92),
+      redactions: [],
+    };
+    state.stagedDocs.push(doc);
+    if (!state.selectedStagedId) state.selectedStagedId = doc.id;
+    document.getElementById('cameraCapturedCount').textContent = `今回の撮影：${state.cameraShotCount}枚`;
+    showToast(`${state.cameraShotCount}枚目を撮影して追加しました。`);
+    renderStep1();
+  };
+
+  document.getElementById('btnCloseCamera').onclick = closeCameraModal;
+  document.getElementById('btnFallbackNativeCamera').onclick = () => {
+    closeCameraModal();
+    document.getElementById('cameraFileInput').click();
+  };
+  document.getElementById('cameraFileInput').onchange = (e) => {
+    if (e.target.files.length) addImageFiles(e.target.files);
+    e.target.value = '';
+  };
+  window.addEventListener('beforeunload', stopCamera);
 
   const openEncryptedPicker = () => document.getElementById('resumeFileInput').click();
   document.getElementById('btnResumeFile').onclick = openEncryptedPicker;
