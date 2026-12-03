@@ -78,30 +78,54 @@ window.SmartGansho.MaskEditor = (() => {
 
   function createSampleDocs() {
     const samples = [
-      { fileName: 'サンプル_青葉_陽太.png', no: '1001', name: '青葉 陽太', kana: 'アオバ ヨウタ', birth: '2011年5月18日', school: '星野市立 第一中学校', reason: '情報処理を学び地域に貢献したい。' },
-      { fileName: 'サンプル_高嶺_花子.png', no: '1002', name: '高嶺 花子', kana: 'タカミネ ハナコ', birth: '2011年8月12日', school: '桜ヶ丘市立 南中学校', reason: 'AIやデータ活用に興味があるため。' },
-      { fileName: 'サンプル_朝倉_健太.png', no: '1003', name: '朝倉 健太', kana: 'アサクラ ケンタ', birth: '2011年11月3日', school: '緑ヶ丘中学校', reason: 'ものづくりとプログラミングを学びたい。' },
+      {
+        fileName: 'サンプル_青葉_陽太.png',
+        no: '1001', gender: '男子', name: '青葉 陽太', kana: 'アオバ ヨウタ',
+        birth: '2011年5月18日', school: '星野市立 第一中学校',
+        club: 'サッカー部（地区大会準優勝）', council: '生徒会書記 / 漢字検定3級',
+        reason: '情報処理を学び地域に貢献したい。',
+        notes: '責任感が強く、周囲と協力して課題に取り組める。',
+      },
+      {
+        fileName: 'サンプル_高嶺_花子.png',
+        no: '1002', gender: '女子', name: '高嶺 花子', kana: 'タカミネ ハナコ',
+        birth: '2011年8月12日', school: '桜ヶ丘市立 南中学校',
+        club: '吹奏楽部（部長）', council: '図書委員長 / 英語検定準2級',
+        reason: 'AIやデータ活用に興味があるため。',
+        notes: '計画的に学習を進め、行事でも主体的に活躍した。',
+      },
+      {
+        fileName: 'サンプル_朝倉_健太.png',
+        no: '1003', gender: '男子', name: '朝倉 健太', kana: 'アサクラ ケンタ',
+        birth: '2011年11月3日', school: '緑ヶ丘中学校',
+        club: '陸上部（長距離）', council: '保健委員 / 情報処理技能検定3級',
+        reason: 'ものづくりとプログラミングを学びたい。',
+        notes: '粘り強く努力を続け、礼儀正しい生活態度である。',
+      },
     ];
     return samples.map((s, idx) => {
       const cv = document.createElement('canvas');
-      cv.width = 760; cv.height = 560;
+      cv.width = 760; cv.height = 640;
       const ctx = cv.getContext('2d');
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 560);
-      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 712, 512);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 760, 640);
+      ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 712, 592);
       ctx.fillStyle = '#0f172a'; ctx.font = 'bold 22px sans-serif';
-      ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 66);
+      ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 64);
       ctx.font = '17px sans-serif';
-      ctx.fillText(`受検番号: ${s.no}`, 48, 114);
-      ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 150);
-      ctx.fillText(`生年月日: ${s.birth}`, 48, 186);
-      ctx.fillText(`出身中学校: ${s.school}`, 48, 222);
-      ctx.fillText('第1学年 欠席日数 0 / 遅刻 1', 48, 266);
-      ctx.fillText('第2学年 欠席日数 2 / 遅刻 0', 48, 296);
-      ctx.fillText('第3学年 欠席日数 1 / 遅刻 0', 48, 326);
-      ctx.fillText('1年評定: 国語3 社会4 数学4 理科4 音楽3 美術3 保体4 技家4 英語4', 48, 375);
-      ctx.fillText('2年評定: 国語4 社会4 数学4 理科4 音楽4 美術4 保体4 技家4 英語4', 48, 407);
-      ctx.fillText('3年評定: 国語4 社会4 数学5 理科4 音楽3 美術4 保体4 技家4 英語5', 48, 439);
-      ctx.fillText(`志望理由: ${s.reason}`, 48, 490);
+      ctx.fillText(`受検番号: ${s.no}    性別: ${s.gender}`, 48, 108);
+      ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 140);
+      ctx.fillText(`生年月日: ${s.birth}`, 48, 172);
+      ctx.fillText(`出身中学校: ${s.school}`, 48, 204);
+      ctx.fillText('第1学年 欠席日数 0 / 遅刻 1 / 早退 0', 48, 246);
+      ctx.fillText('第2学年 欠席日数 2 / 遅刻 0 / 早退 0 / 理由: 体調不良', 48, 276);
+      ctx.fillText('第3学年 欠席日数 1 / 遅刻 0 / 早退 0', 48, 306);
+      ctx.fillText('1年評定: 国語3 社会4 数学4 理科4 音楽3 美術3 保体4 技家4 英語4', 48, 350);
+      ctx.fillText('2年評定: 国語4 社会4 数学4 理科4 音楽4 美術4 保体4 技家4 英語4', 48, 380);
+      ctx.fillText('3年評定: 国語4 社会4 数学5 理科4 音楽3 美術4 保体4 技家4 英語5', 48, 410);
+      ctx.fillText(`部活動: ${s.club}`, 48, 456);
+      ctx.fillText(`生徒会・資格: ${s.council}`, 48, 488);
+      ctx.fillText(`志望理由: ${s.reason}`, 48, 520);
+      ctx.fillText(`総合所見: ${s.notes}`, 48, 552);
       return {
         id: `smp-${Date.now()}-${idx}`,
         fileName: s.fileName,
