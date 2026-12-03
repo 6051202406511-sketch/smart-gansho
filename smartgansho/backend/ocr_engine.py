@@ -223,10 +223,7 @@ def start_install_task(target: str, model: str = "") -> None:
                             last_lines.append(clean)
                             last_lines = last_lines[-8:]
                             pct = min(92, pct + 3)
-                            _update_install_state(
-                                percent=pct,
-                                message=f"インストール中... {clean[:65]}",
-                            )
+                            _update_install_state(percent=pct, message=f"インストール中... {clean[:65]}")
                 rc = proc.wait()
                 if rc != 0:
                     err_detail = " / ".join(last_lines[-3:]) or "pip install に失敗しました"
@@ -270,8 +267,32 @@ def parse_text_to_structured(text: str) -> dict:
                         return val
         return ""
 
+    section_stop_re = re.compile(
+        r"^(?:受検番号|受験番号|氏名|生徒氏名|ふりがな|フリガナ|性別|生年月日|出身中学校|出身学校|"
+        r"第?[1-3]学年|[1-3]年評定|部活動|部活|クラブ活動|生徒会|取得資格|資格|委員会|"
+        r"志望理由|志望動機|志望の動機|推薦理由|出願理由|総合所見|所見|特記事項|行動の記録)"
+    )
+
+    def extract_section(label_patterns: list[str]) -> str:
+        """1行または見出しに続く複数行の文章を抽出する"""
+        for idx, line in enumerate(lines):
+            for pat in label_patterns:
+                m = re.match(rf"^(?:{pat})(?:[:：\s]+(.*))?$", line)
+                if m:
+                    chunks = []
+                    first_val = (m.group(1) or "").strip(" :：　")
+                    if first_val:
+                        chunks.append(first_val)
+                    for next_line in lines[idx + 1 : idx + 6]:
+                        if section_stop_re.match(next_line):
+                            break
+                        chunks.append(next_line)
+                    if chunks:
+                        return " ".join(chunks).strip()
+        return find_after([rf"(?:{p})[:：\s]+(.+)" for p in label_patterns])
+
     exam_no = find_after([r"(?:受検番号|受験番号)[:：\s]+([A-Za-z0-9\-]+)"])
-    raw_name = find_after([r"(?:氏\s*名|生徒氏名)[:：\s]+(.+)"])
+    raw_name = find_after([r"(?:氏\s*名|生徒氏名)[:：\s]+(.+?)(?:\s+性別|$)"])
     kana = find_after([r"(?:ふりがな|フリガナ)[:：\s]+(.+)"])
 
     name = raw_name
@@ -280,6 +301,15 @@ def parse_text_to_structured(text: str) -> dict:
         name = m_kana.group(1).strip()
         if not kana:
             kana = m_kana.group(2).strip()
+
+    gender_raw = find_after([r"性\s*別[:：\s]*(男子|女子|男|女|その他)"])
+    gender = "未記載"
+    if gender_raw in ("男", "男子"):
+        gender = "男子"
+    elif gender_raw in ("女", "女子"):
+        gender = "女子"
+    elif gender_raw == "その他":
+        gender = "その他"
 
     birth = find_after([r"(?:生年月日)[:：\s]+(.+)"])
     school = find_after([r"(?:出身中学校|出身学校|中学校名|学校名)[:：\s]+(.+)"])
@@ -290,7 +320,10 @@ def parse_text_to_structured(text: str) -> dict:
                 school = m.group(1)
                 break
 
-    reason = find_after([r"(?:志望理由|推薦理由)[:：\s]+(.+)"])
+    club = extract_section([r"部活動(?:・実績)?", r"部活", r"クラブ活動", r"諸活動"])
+    council = extract_section([r"生徒会(?:・資格等?)?", r"取得資格", r"資格・検定", r"委員会"])
+    reason = extract_section([r"志望(?:の)?理由", r"志望動機", r"推薦理由", r"出願理由"])
+    notes = extract_section([r"総合(?:的な)?所見", r"特記事項", r"所見", r"指導上参考となる諸事項"])
 
     attendance = {}
     for g in (1, 2, 3):
@@ -300,12 +333,15 @@ def parse_text_to_structured(text: str) -> dict:
                 m_abs = re.search(r"欠席(?:日数)?[:：\s]*(\d+)", line)
                 m_late = re.search(r"遅刻[:：\s]*(\d+)", line)
                 m_early = re.search(r"早退[:：\s]*(\d+)", line)
+                m_rsn = re.search(r"(?:主な理由|理由)[:：\s]+(.+)", line)
                 if m_abs:
                     att["absentDays"] = int(m_abs.group(1))
                 if m_late:
                     att["lateCount"] = int(m_late.group(1))
                 if m_early:
                     att["earlyLeaveCount"] = int(m_early.group(1))
+                if m_rsn:
+                    att["reason"] = m_rsn.group(1).strip()
         attendance[f"grade{g}"] = att
 
     # 1〜3年次の評定抽出
@@ -320,7 +356,6 @@ def parse_text_to_structured(text: str) -> dict:
         names = aliases.get(sub, [sub])
         return "(?:" + "|".join(re.escape(n) for n in names) + ")"
 
-    # パターン1：同じ行に「国語 3 4 5」のように1〜3年の3学年が並んでいる表形式
     for line in lines:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
@@ -330,7 +365,6 @@ def parse_text_to_structured(text: str) -> dict:
                 grade_map[sub]["grade2"] = int(m3.group(2))
                 grade_map[sub]["grade3"] = int(m3.group(3))
 
-    # パターン2：「1年評定: 国語3 ...」「2年評定: ...」「3年評定: ...」のように学年ブロックに分かれている場合
     current_grade = None
     for line in lines:
         if re.search(r"(?:1\s*年(?:次|生)?\s*評定|第\s*1\s*学年.*評定|1\s*年評定)", line):
@@ -348,7 +382,6 @@ def parse_text_to_structured(text: str) -> dict:
                     if m_single:
                         grade_map[sub][current_grade] = int(m_single.group(1))
 
-    # パターン3：どの学年表記も見つからなかった場合のみ従来フォールバック（grade3に入れる）
     has_any_grade = any(
         any(v[g] is not None for g in ("grade1", "grade2", "grade3"))
         for v in grade_map.values()
@@ -367,14 +400,14 @@ def parse_text_to_structured(text: str) -> dict:
             "examNumber": exam_no,
             "name": name,
             "nameKana": kana,
-            "gender": "未記載",
+            "gender": gender,
             "birthDate": birth,
             "middleSchoolName": school,
         },
         "attendance": attendance,
         "grades": grades,
-        "activities": {"clubActivity": "", "studentCouncil": ""},
-        "remarks": {"recommendationReason": reason, "comprehensiveNotes": ""},
+        "activities": {"clubActivity": club, "studentCouncil": council},
+        "remarks": {"recommendationReason": reason, "comprehensiveNotes": notes},
         "uncertainFields": [],
         "reviewAlerts": ["NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"],
     }
@@ -472,19 +505,21 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         "日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、"
         "JSON形式のみで出力してください。推測・捏造・順位付け・ランク分け・合否予測は絶対に行わないでください。\n\n"
         "【重要な読み取りルール】\n"
-        "1. 出欠の記録（第1学年・第2学年・第3学年）の欠席日数・遅刻・早退・理由を1学年ずつ正確に読み取り、"
+        "1. 基本情報（受検番号・氏名・フリガナ・性別・生年月日・出身中学校）をすべて読み取ってください。\n"
+        "2. 出欠の記録（第1学年・第2学年・第3学年）の欠席日数・遅刻・早退・理由を1学年ずつ正確に読み取り、"
         "attendance.grade1 / grade2 / grade3 に入れてください。\n"
-        "2. 各教科の評定は「1年次（第1学年）→ grade1」「2年次（第2学年）→ grade2」「3年次（第3学年）→ grade3」に、"
-        "記載されている1〜5の整数をすべて漏れなく入れてください（3年だけでなく1年・2年の欄も必ず読み取ること。本当に未記載の学年のみ null）。\n"
-        "3. 黒塗り（マスキング）された箇所や読めない箇所は空文字 \"\" にしてください。\n\n"
-        "【出力JSON】\n"
-        '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},'
-        '"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
-        '"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
-        '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
+        "3. 各教科の評定は「1年次→grade1」「2年次→grade2」「3年次→grade3」に1〜5の整数をすべて漏れなく入れてください。\n"
+        "4. 部活動・実績は activities.clubActivity、生徒会・資格等は activities.studentCouncil に必ず入れてください。\n"
+        "5. 志望理由・志望動機・推薦理由は remarks.recommendationReason、総合所見・特記事項は remarks.comprehensiveNotes に文章そのままを必ず入れてください。\n"
+        "6. 黒塗りされた箇所や記載がない項目のみ空文字 \"\" にしてください（下のJSONの例文をそのままコピーしないこと）。\n\n"
+        "【出力JSON形式の例】\n"
+        '{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"男子","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},'
+        '"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},'
+        '"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},'
+        '"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
         '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],'
-        '"activities":{"clubActivity":"","studentCouncil":""},'
-        '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
+        '"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},'
+        '"remarks":{"recommendationReason":"記載されている志望理由の文章","comprehensiveNotes":"記載されている総合所見の文章"},'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
         f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」の9教科すべてについて記載のある学年を出力してください。"
     )
