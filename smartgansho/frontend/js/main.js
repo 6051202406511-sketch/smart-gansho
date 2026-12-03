@@ -309,7 +309,6 @@
     if (state.step === 3) renderStep3();
   }
 
-  // --- パスワードモーダル共通ヘルパー ---
   function askPassword({ title, desc, requireConfirm }) {
     return new Promise((resolve) => {
       const modal = document.getElementById('vaultPassModal');
@@ -356,7 +355,6 @@
     });
   }
 
-  // --- 専用ローカル領域（第2位）連携 ---
   async function refreshVaultInfo() {
     try {
       const res = await fetch(`${Config.API_BASE}/api/vault/info`);
@@ -473,7 +471,6 @@
     }
   }
 
-  // --- AI状態確認 ＆ 自動インストールUI ---
   async function checkAiStatus(autoPromptIfMissing = false) {
     const st = document.getElementById('ollamaStatusText');
     const model = document.getElementById('ollamaModelSelect').value;
@@ -569,7 +566,6 @@
     }, 1000);
   }
 
-  // --- AI OCR 実行ロジック ---
   function parseJsonWithRepair(rawText) {
     const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
     try { return JSON.parse(cleaned); } catch {}
@@ -604,12 +600,15 @@
     const prompt = `日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、JSON形式のみで出力してください。推測・捏造は禁止です。
 
 【重要な読み取りルール】
-1. 出欠の記録（第1学年・第2学年・第3学年）に書かれている「欠席日数」「遅刻」「早退」「理由」の数値を必ず1学年ずつ正確に読み取り、attendance.grade1 / grade2 / grade3 に入れてください。
-2. 各教科の評定は「1年次（第1学年）→ grade1」「2年次（第2学年）→ grade2」「3年次（第3学年）→ grade3」に、記載されている1〜5の整数をすべて漏れなく入れてください（3年だけでなく1年・2年の欄も必ず読み取ること。未記載の学年のみ null）。
-3. 特別活動・部活動・資格等は activities、志望理由・総合所見は remarks に入れてください。
+1. 基本情報（受検番号・氏名・フリガナ・性別・生年月日・出身中学校）をすべて読み取ってください。
+2. 出欠の記録（第1学年・第2学年・第3学年）に書かれている「欠席日数」「遅刻」「早退」「理由」の数値を必ず1学年ずつ正確に読み取り、attendance.grade1 / grade2 / grade3 に入れてください。
+3. 各教科の評定は「1年次（第1学年）→ grade1」「2年次（第2学年）→ grade2」「3年次（第3学年）→ grade3」に、記載されている1〜5の整数をすべて漏れなく入れてください（未記載の学年のみ null）。
+4. 部活動・実績は activities.clubActivity、生徒会・資格等は activities.studentCouncil に必ず入れてください。
+5. 志望理由・志望動機・推薦理由は remarks.recommendationReason、総合所見・特記事項は remarks.comprehensiveNotes に書かれた文章そのままを必ず入れてください。
+6. 黒塗りされた箇所や記載がない項目のみ空文字 "" にしてください（下の例文をそのままコピーしないこと）。
 
-【出力JSON】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","birthDate":"","middleSchoolName":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],"activities":{"clubActivity":"","studentCouncil":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"uncertainFields":[],"reviewAlerts":[]}
+【出力JSON形式の例】
+{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"男子","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},"remarks":{"recommendationReason":"記載されている志望理由の文章","comprehensiveNotes":"記載されている総合所見の文章"},"uncertainFields":[],"reviewAlerts":[]}
 ※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」の9教科すべてについて記載のある学年を出力してください。JSON以外は絶対に出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
@@ -665,6 +664,12 @@
     }
   }
 
+  function toTextStr(v) {
+    if (v === null || v === undefined) return '';
+    if (Array.isArray(v)) return v.map((x) => String(x || '').trim()).filter(Boolean).join('、');
+    return String(v).trim();
+  }
+
   function pickAttGrade(attRaw, gradeNum) {
     if (!attRaw) return null;
     if (Array.isArray(attRaw)) {
@@ -689,7 +694,7 @@
       absentDays: Utils.extractInt(absent),
       lateCount: Utils.extractInt(late),
       earlyLeaveCount: Utils.extractInt(early),
-      reason: String(reason || '').trim(),
+      reason: toTextStr(reason),
     };
   }
 
@@ -716,9 +721,21 @@
     return null;
   }
 
+  function normalizeGender(v) {
+    const s = toTextStr(v);
+    if (s === '男' || s === '男子') return '男子';
+    if (s === '女' || s === '女子') return '女子';
+    if (s === 'その他') return 'その他';
+    return '未記載';
+  }
+
   function normalizeReport(raw, doc, imgUrl, fallbackMsg) {
+    const info = raw?.studentInfo || raw?.基本情報 || {};
     const attSource = raw?.attendance || raw?.出欠 || raw?.出欠の記録;
     const gradesSource = raw?.grades || raw?.評定 || raw?.各教科の学習の記録;
+    const act = raw?.activities || raw?.特別活動 || {};
+    const rem = raw?.remarks || raw?.所見 || {};
+
     const grades = Config.SUBJECTS.map((sub) => {
       const f = findGradeEntry(gradesSource, sub);
       const toG = (v) => {
@@ -734,6 +751,7 @@
         grade3: toG(f?.grade3 ?? f?.year3 ?? f?.['3年'] ?? f?.['第3学年'] ?? f?.['3']),
       };
     });
+
     const alerts = Array.isArray(raw?.reviewAlerts) ? [...raw.reviewAlerts] : [];
     if (fallbackMsg) alerts.unshift(`手入力確認モードで開きました（理由: ${fallbackMsg}）`);
 
@@ -745,12 +763,12 @@
       uncertainFields: Array.isArray(raw?.uncertainFields) ? raw.uncertainFields : [],
       reviewAlerts: alerts,
       studentInfo: {
-        examNumber: String(raw?.studentInfo?.examNumber || '').trim(),
-        name: String(raw?.studentInfo?.name || '').trim(),
-        nameKana: String(raw?.studentInfo?.nameKana || '').trim(),
-        gender: ['男子', '女子', 'その他', '未記載'].includes(raw?.studentInfo?.gender) ? raw.studentInfo.gender : '未記載',
-        birthDate: String(raw?.studentInfo?.birthDate || '').trim(),
-        middleSchoolName: String(raw?.studentInfo?.middleSchoolName || '').trim(),
+        examNumber: toTextStr(info.examNumber ?? raw?.examNumber ?? raw?.['受検番号'] ?? raw?.['受験番号']),
+        name: toTextStr(info.name ?? raw?.name ?? raw?.['氏名']),
+        nameKana: toTextStr(info.nameKana ?? raw?.nameKana ?? raw?.['フリガナ'] ?? raw?.['ふりがな']),
+        gender: normalizeGender(info.gender ?? raw?.gender ?? raw?.['性別']),
+        birthDate: toTextStr(info.birthDate ?? raw?.birthDate ?? raw?.['生年月日']),
+        middleSchoolName: toTextStr(info.middleSchoolName ?? raw?.middleSchoolName ?? raw?.['出身中学校'] ?? raw?.['出身中学校名']),
       },
       attendance: {
         grade1: normAtt(pickAttGrade(attSource, 1)),
@@ -762,12 +780,12 @@
       grades,
       totals: { totalGrade1: 0, totalGrade2: 0, totalGrade3: 0, grandTotal: 0 },
       activities: {
-        clubActivity: String(raw?.activities?.clubActivity || '').trim(),
-        studentCouncil: String(raw?.activities?.studentCouncil || '').trim(),
+        clubActivity: toTextStr(act.clubActivity ?? act.club ?? raw?.clubActivity ?? raw?.['部活動'] ?? raw?.['部活動・実績']),
+        studentCouncil: toTextStr(act.studentCouncil ?? act.council ?? act.qualifications ?? raw?.studentCouncil ?? raw?.['生徒会'] ?? raw?.['資格']),
       },
       remarks: {
-        recommendationReason: String(raw?.remarks?.recommendationReason || '').trim(),
-        comprehensiveNotes: String(raw?.remarks?.comprehensiveNotes || '').trim(),
+        recommendationReason: toTextStr(rem.recommendationReason ?? rem.reason ?? raw?.recommendationReason ?? raw?.reason ?? raw?.['志望理由'] ?? raw?.['志望動機'] ?? raw?.['推薦理由']),
+        comprehensiveNotes: toTextStr(rem.comprehensiveNotes ?? rem.notes ?? raw?.comprehensiveNotes ?? raw?.notes ?? raw?.['総合所見'] ?? raw?.['特記事項'] ?? raw?.['所見']),
       },
     });
   }
@@ -998,7 +1016,6 @@
   const btnBottom = document.getElementById('btnConfirmReportBottom');
   if (btnBottom) btnBottom.onclick = handleConfirmReport;
 
-  // --- 保存方式（第1位 / 第2位）の切り替え＆ボタン ---
   document.querySelectorAll('input[name="saveMode"]').forEach((radio) => {
     radio.onchange = () => {
       state.saveMode = radio.value;
