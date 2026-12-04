@@ -422,7 +422,6 @@ def parse_text_to_structured(text: str) -> dict:
                         return sub
         return None
 
-    # パターン1：横並びの表（例: "国語 3 4 5"）
     for line in lines:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
@@ -432,7 +431,6 @@ def parse_text_to_structured(text: str) -> dict:
                 grade_map[sub]["grade2"] = int(m3.group(2))
                 grade_map[sub]["grade3"] = int(m3.group(3))
 
-    # パターン2：学年別セクション（例: "1年評定: 国語3 ..."）
     current_grade = None
     for line in lines:
         if re.search(r"(?:1\s*年(?:次|生)?\s*評定|第\s*1\s*学年.*評定|1\s*年評定)", line):
@@ -450,7 +448,6 @@ def parse_text_to_structured(text: str) -> dict:
                     if m_single:
                         grade_map[sub][current_grade] = int(m_single.group(1))
 
-    # パターン3：入学願書などの「上の行に教科名が並び、次の行に数字が並ぶ」横列対応
     has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for idx, line in enumerate(lines[:-1]):
@@ -466,7 +463,6 @@ def parse_text_to_structured(text: str) -> dict:
                             grade_map[sub]["grade3"] = int(val)
                     break
 
-    # パターン4：単一数値の通常フォールバック
     has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for sub in SUBJECTS:
@@ -542,7 +538,6 @@ def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
 
 
 def _parse_json_with_repair(raw_text: str) -> dict:
-    """途中で切れたりカンマが抜けたJSONを修復して確実にパースする"""
     cleaned = raw_text.strip()
     m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
     if m:
@@ -558,14 +553,12 @@ def _parse_json_with_repair(raw_text: str) -> dict:
         raise ValueError("JSON形式が見つかりませんでした")
 
     t = cleaned[idx:]
-    # 末尾に余分な文章がある場合は最後の } まで切る
     last = t.rfind("}")
     if last > 0:
         tail = t[last + 1 :].strip()
         if tail and not tail.startswith(("}", "]")):
             t = t[: last + 1]
 
-    # 改行間の抜けカンマ補完
     lines = t.splitlines()
     for i in range(len(lines) - 1):
         c = lines[i].rstrip()
@@ -582,7 +575,6 @@ def _parse_json_with_repair(raw_text: str) -> dict:
     except Exception:
         pass
 
-    # 途中で切れたJSONの閉じ括弧を補完する
     rep = re.sub(r",\s*$", "", t)
     stack = []
     in_str = False
@@ -639,16 +631,16 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     prompt = (
         "日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、"
         "JSON形式のみで出力してください。\n\n"
-        "【読み取りと「不安です」申告ルール】\n"
-        "1. 薄い文字や汚い手書きで読みにくい場合も、空白にするのではなく読める範囲で一番近い文字を「一応」記入してください。"
-        "その代わり、少しでも自信がない・読めたか不安な項目名は必ず uncertainFields 配列に入れ、"
-        "reviewAlerts に「〇〇の文字が薄くて不安です」と書いてください（全く判別できない文字だけ ? にしてください）。\n"
-        "2. 【出欠（attendance）の学年ズレ厳禁】1年次が空欄のときに2・3年次の欠席理由を左に詰めて1年次に入れないでください！"
-        "欠席0日の学年に他学年の理由を入れないこと。\n"
-        "3. 【評定（grades）】書類に評定（1〜5の数字）がある教科をすべて読み取り、grades 配列に必ず出力してください。"
-        "1〜3年の区別がない表の場合は grade3 に数字を入れてください。\n"
-        "4. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】で出力し、無ければ \"\" にしてください。\n"
-        "5. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
+        "【最重要ルール（志望理由の必須記入・コピー禁止・不安申告）】\n"
+        "1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 \"\" にせず、"
+        "読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。"
+        "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れて「不安です」と知らせてください。\n"
+        "2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。\n"
+        "3. 【出欠理由のコピー絶対禁止！】ある1つの学年（例：2年だけ）に書かれた欠席理由（「体調不良」など）を、"
+        "他の学年にコピーして1・2・3年すべてに入れないでください！理由が書かれているその学年だけに入れ、書かれていない学年の reason は必ず \"\" にしてください。\n"
+        "4. 【評定（grades）】評定（1〜5）がある教科をすべて読み取り、grades 配列に出力してください（学年区別がない表は grade3）。\n"
+        "5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
+        "6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
         "【出力JSON形式】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
