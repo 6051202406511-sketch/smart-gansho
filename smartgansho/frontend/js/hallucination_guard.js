@@ -1,22 +1,11 @@
 window.SmartGansho = window.SmartGansho || {};
 
 window.SmartGansho.HallucinationGuard = (() => {
-  // 形が似ていて誤認識されやすい希少漢字・部首単体など（例: 来→釆、日→曰、束→朿）
   const RARE_CONFUSABLE_RE = /[釆曰戌戍戎夭朿夬乄匕匚匸卩厶廾弋彐攴毋毌爿癶禸虍聿舛豸龠耒耂歹殳毚]/g;
-
-  // VLM(AI)が汚い手書き日本語で混ぜがちな簡体字・旧字体・繁体字
   const NON_JP_VARIANT_RE = /[们这为说对开关时间话请谢没过还进发见长东车马风龙师书體國學會萬廣實寫圖應當經總號處區變點關開門問題讀賣買來]/g;
-
-  // AIが「読めない」と自己申告した記号や文字化け
   const UNKNOWN_SYMBOL_RE = /[?？□■◆◇]/g;
-
-  // 漢字の直後に付いた紛らわしいカタカナ1文字（例: 努カ、入ロ、エ場）
   const KANA_IN_KANJI_RE = /(?<=[\u4E00-\u9FFF])[カロニエタトヘハ](?![\u30A1-\u30F6ー])|(?<![\u30A1-\u30F6ー])[ロエタ](?=[\u4E00-\u9FFF])/g;
-
-  // カタカナ語の途中に混ざった紛らわしい漢字1文字（例: サッ力ー、コンピュー夕）
   const KANJI_IN_KANA_RE = /(?<=[\u30A1-\u30F6ー])[力口二工夕八ト一](?=[\u30A1-\u30F6ー])/g;
-
-  // AIのハルシネーション特有の同じフレーズの連続ループ
   const REPEAT_LOOP_RE = /(.{4,20})\1{2,}/;
 
   function uniqueChars(matches) {
@@ -62,10 +51,7 @@ window.SmartGansho.HallucinationGuard = (() => {
       reasons.push('同じ言葉が不自然に繰り返されています（AIの誤読ループ疑い）');
     }
 
-    return {
-      suspects: Array.from(new Set(suspects)),
-      reasons,
-    };
+    return { suspects: Array.from(new Set(suspects)), reasons };
   }
 
   function inspectReport(rep) {
@@ -77,7 +63,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       warnings.push({ field, label, message, suspects, severity });
     };
 
-    // 1. 主要テキスト項目の文字検査
     const textTargets = [
       ['studentInfo.examNumber', '受検番号', rep.studentInfo?.examNumber],
       ['studentInfo.name', '氏名', rep.studentInfo?.name],
@@ -97,7 +82,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
-    // 2. 欠席理由の文字検査
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const reason = rep.attendance?.[gk]?.reason || '';
       const { suspects, reasons } = scanText(reason);
@@ -110,7 +94,41 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
-    // 3. 項目別の整合性ルール
+    // 性別ハルシネーション（名前からの勝手な推測・丸囲み見誤り）チェック
+    const gender = rep.studentInfo?.gender || '未記載';
+    const rawText = rep.rawOcrText || '';
+    if (!rep.genderManualVerified) {
+      if (uncertainFields.has('studentInfo.gender')) {
+        addWarn(
+          'studentInfo.gender',
+          '性別',
+          '性別：記載が曖昧、または名前からの推測を防ぎ「未記載」にしました。原本の性別欄を確認してください',
+          [],
+          'high',
+        );
+      } else if (gender !== '未記載') {
+        const ev = String(rep.genderEvidence || '');
+        if (!ev || !/(?:男|女|その他|M|F|male|female)/i.test(ev) || /(?:名前|氏名|推測)/.test(ev)) {
+          addWarn(
+            'studentInfo.gender',
+            '性別',
+            `性別が「${gender}」になっていますが明確な根拠がありません（名前からの推測に注意）`,
+            [],
+            'high',
+          );
+        }
+      }
+      if (rawText && /男/.test(rawText) && /女/.test(rawText)) {
+        addWarn(
+          'studentInfo.gender',
+          '性別',
+          '性別：「男・女」の丸囲み様式の可能性があります。原本の丸印と見比べてください',
+          [],
+          'medium',
+        );
+      }
+    }
+
     const name = (rep.studentInfo?.name || '').trim();
     if (!name) {
       addWarn('studentInfo.name', '氏名', '氏名が未入力です', [], 'medium');
@@ -139,7 +157,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       addWarn('studentInfo.middleSchoolName', '出身中学校名', '学校名らしい語（中学・校など）が見当たりません', [], 'high');
     }
 
-    // 4. 評定の抜け・不自然な飛び値チェック
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const vals = (rep.grades || []).map((g) => g[gk]).filter((v) => v !== null && v !== undefined);
       if (vals.length > 0 && vals.length < 9) {
