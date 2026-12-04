@@ -192,7 +192,6 @@
       }
     });
 
-    // 評定テーブルの黄色警告表示を更新
     const grBody = document.getElementById('gradesBody');
     const grWrap = grBody && grBody.closest('div');
     const isGradeWarn = uncertainFields.has('grades');
@@ -284,7 +283,7 @@
         <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
         <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
         <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
-        <td><div style="display:flex; gap:4px; align-items:center;"><input type="text" style="flex:1; min-width:110px;" value="${Utils.escapeHtml(g.reason)}"></div></td>`;
+        <td><div style="display:flex; gap:4px; align-items:center;"><input type="text" style="flex:1; min-width:100px;" value="${Utils.escapeHtml(g.reason)}"></div></td>`;
       const ins = tr.querySelectorAll('input');
       ins[0].oninput = () => {
         g.absentDays = Number(ins[0].value) || 0;
@@ -328,6 +327,18 @@
         };
         reasonBox.appendChild(btnDown);
       }
+
+      // 不要な学年にコピーされた理由を1クリックで消せる [×] ボタン
+      const btnClearRsn = document.createElement('button');
+      btnClearRsn.type = 'button'; btnClearRsn.className = 'btn'; btnClearRsn.style.padding = '3px 7px';
+      btnClearRsn.title = `${label}の理由を消す`; btnClearRsn.textContent = '×';
+      btnClearRsn.onclick = () => {
+        rep.attendance[gk].reason = '';
+        persistReports();
+        renderStep2();
+        showToast(`${label}の欠席理由を消去しました。`);
+      };
+      reasonBox.appendChild(btnClearRsn);
 
       attBody.appendChild(tr);
     });
@@ -773,12 +784,13 @@
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
     const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、JSON形式のみで出力してください。
 
-【読み取りと「不安です」申告ルール】
-1. 薄い文字や汚い手書きで読みにくい場合も、空白にするのではなく読める範囲で一番近い文字を「一応」記入してください。その代わり、少しでも自信がない・読めたか不安な項目名は必ず uncertainFields 配列に入れ、reviewAlerts に「〇〇の文字が薄くて不安です」と書いてください（全く判別できない文字だけ ? にしてください）。
-2. 【出欠（attendance）の学年ズレ厳禁】1年次が空欄のときに2・3年次の欠席理由を左に詰めて1年次に入れないでください！欠席0日の学年に他学年の理由を入れないこと。
-3. 【評定（grades）】書類に評定（1〜5の数字）がある教科をすべて読み取り、grades 配列に必ず出力してください。1〜3年の区別がない表の場合は grade3 に数字を入れてください。
-4. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】で出力し、無ければ "" にしてください。
-5. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
+【最重要ルール（志望理由の必須記入・コピー禁止・不安申告）】
+1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 "" にせず、読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。自信がなければ uncertainFields に "remarks.recommendationReason" を入れて「不安です」と知らせてください。
+2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。
+3. 【出欠理由のコピー絶対禁止！】ある1つの学年（例：2年だけ）に書かれた欠席理由（「体調不良」など）を、他の学年にコピーして1・2・3年すべてに入れないでください！理由が書かれているその学年だけに入れ、書かれていない学年の reason は必ず "" にしてください。
+4. 【評定（grades）】評定（1〜5）がある教科をすべて読み取り、grades 配列に出力してください（学年区別がない表は grade3）。
+5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
+6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
 
 【出力JSON形式】
 {"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}],"uncertainFields":[],"reviewAlerts":[]}
@@ -931,11 +943,9 @@
       if (f === null || f === undefined) {
         return { subject: sub, grade1: null, grade2: null, grade3: null };
       }
-      // {"国語": 4} のように数値・文字列が直接入っていた場合は grade3 に反映
       if (typeof f === 'number' || typeof f === 'string') {
         return { subject: sub, grade1: null, grade2: null, grade3: toG(f) };
       }
-      // {"国語": [3, 4, 5]} の配列形式にも対応
       if (Array.isArray(f)) {
         return { subject: sub, grade1: toG(f[0]), grade2: toG(f[1]), grade3: toG(f[2] ?? f[0]) };
       }
