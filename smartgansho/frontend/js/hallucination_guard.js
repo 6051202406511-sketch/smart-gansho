@@ -1,23 +1,13 @@
 window.SmartGansho = window.SmartGansho || {};
 
 window.SmartGansho.HallucinationGuard = (() => {
-  // 形が似ていて誤認識されやすい希少漢字・部首単体など（例: 来→釆、日→曰、束→朿）
   const RARE_CONFUSABLE_RE = /[釆曰戌戍戎夭朿夬乄匕匚匸卩厶廾弋彐攴毋毌爿癶禸虍聿舛豸龠耒耂歹殳毚]/g;
-
-  // VLM(AI)が混ぜがちな簡体字・旧字体・繁体字
   const NON_JP_VARIANT_RE = /[们这为说对开关时间话请谢没过还进发见长东车马风龙师书體國學會萬廣實寫圖應當經總號處區變點關開門問題讀賣買來]/g;
-
-  // 判読不能マーカー・文字化け
   const UNKNOWN_SYMBOL_RE = /[?？□■◆◇]/g;
-
-  // 漢字とカタカナの紛らわしい1文字混在（例: 努力→努カ、サッカー→サッ力ー）
   const KANA_IN_KANJI_RE = /(?<=[\u4E00-\u9FFF])[カロニエタトヘハ](?![\u30A1-\u30F6ー])|(?<![\u30A1-\u30F6ー])[ロエタ](?=[\u4E00-\u9FFF])/g;
   const KANJI_IN_KANA_RE = /(?<=[\u30A1-\u30F6ー])[力口二工夕八ト一](?=[\u30A1-\u30F6ー])/g;
-
-  // AIのハルシネーション特有の同じフレーズの連続ループ
   const REPEAT_LOOP_RE = /(.{4,20})\1{2,}/;
 
-  // おかしな日本語（ひらがな抜け・誤読）パターン：例「思ったがです」「勉強をを」「思っだ」など
   const ODD_PARTICLE_DESU_RE = /(?<![のはまど])[がをにへと]です/;
   const ODD_DOUBLE_PARTICLE_RE = /([がをにへとで])\1/;
   const ODD_SMALL_TSU_RE = /っ(?:[ぁ-ぉゃ-ょゎ]|です|ます|だ[。、\s]|が[。、\s]|$)/;
@@ -68,7 +58,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       reasons.push('同じ言葉が不自然に繰り返されています（AIの誤読ループ疑い）');
     }
 
-    // 文章欄（志望理由・総合所見・欠席理由など）では「思ったがです」等の不自然な日本語もチェック
     if (isSentence && s.length > 0) {
       const mOddDesu = s.match(ODD_PARTICLE_DESU_RE);
       if (mOddDesu) {
@@ -97,13 +86,12 @@ window.SmartGansho.HallucinationGuard = (() => {
 
   function inspectReport(rep) {
     const uncertainFields = new Set(rep.uncertainFields || []);
-    const fieldKinds = {}; // 'empty' | 'warn'
+    const fieldKinds = {};
     const warnings = [];
 
     const markKind = (field, kind) => {
       if (!field) return;
       uncertainFields.add(field);
-      // 'warn'（要注意）を 'empty'（未記入）より優先
       if (fieldKinds[field] !== 'warn') {
         fieldKinds[field] = kind;
       }
@@ -140,16 +128,44 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
-    // 出欠理由・異常日数
+    // 出欠の文字検査・学年ズレ（0回なのに理由あり／欠席ありなのに理由空欄）検知
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
-      const reason = rep.attendance?.[gk]?.reason || '';
-      const { suspects, reasons } = scanText(reason, { isSentence: true });
-      if (reasons.length > 0) {
-        addWarn('attendance', `${idx + 1}年欠席理由`, `${idx + 1}年欠席理由：${reasons.join(' / ')}`, suspects, 'high', 'warn');
+      const g = rep.attendance?.[gk] || {};
+      const reason = String(g.reason || '').trim();
+      const abs = Number(g.absentDays || 0);
+      const late = Number(g.lateCount || 0);
+      const early = Number(g.earlyLeaveCount || 0);
+      const totalEvents = abs + late + early;
+      const attField = `attendance.${gk}`;
+
+      if (reason) {
+        const { suspects, reasons } = scanText(reason, { isSentence: true });
+        if (reasons.length > 0) {
+          addWarn(attField, `${idx + 1}年欠席理由`, `${idx + 1}年欠席理由：${reasons.join(' / ')}`, suspects, 'high', 'warn');
+        }
+        if (totalEvents === 0) {
+          addWarn(
+            attField,
+            `${idx + 1}年出欠`,
+            `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（他の学年とズレていないか確認し、必要なら [↑][↓] で移動してください）`,
+            [],
+            'high',
+            'warn',
+          );
+        }
+      } else if (abs > 0) {
+        addWarn(
+          attField,
+          `${idx + 1}年出欠`,
+          `${idx + 1}年次に欠席（${abs}日）がありますが、欠席理由が空欄です（他学年に理由がズレていないか確認してください）`,
+          [],
+          'medium',
+          'warn',
+        );
       }
-      const abs = Number(rep.attendance?.[gk]?.absentDays || 0);
+
       if (abs > 120) {
-        addWarn('attendance', `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます（桁の誤読確認）`, [], 'high', 'warn');
+        addWarn(attField, `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます（桁の誤読確認）`, [], 'high', 'warn');
       }
     });
 
@@ -184,7 +200,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     }
 
-    // 項目別の個別ルール
     const name = (rep.studentInfo?.name || '').trim();
     if (name && /[0-9０-９]/.test(name)) {
       addWarn('studentInfo.name', '氏名', '氏名に数字が混ざっています', [], 'high', 'warn');
@@ -205,7 +220,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       addWarn('studentInfo.middleSchoolName', '出身中学校名', '出身中学校名：学校名らしい語（中学・校など）が見当たりません', [], 'high', 'warn');
     }
 
-    // 評定のチェック
     const anyGradeAtAll = (rep.grades || []).some(
       (g) => g.grade1 !== null || g.grade2 !== null || g.grade3 !== null,
     );
@@ -224,14 +238,4 @@ window.SmartGansho.HallucinationGuard = (() => {
         if (nums.length >= 2) {
           const diff = Math.max(...nums) - Math.min(...nums);
           if (diff >= 3) {
-            addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数字の誤読確認）`, [], 'medium', 'warn');
-          }
-        }
-      });
-    }
-
-    return { uncertainFields, fieldKinds, warnings };
-  }
-
-  return { inspectReport, scanText };
-})();
+            addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数
