@@ -80,7 +80,7 @@ window.SmartGansho.MaskEditor = (() => {
     const samples = [
       {
         fileName: 'サンプル_青葉_陽太.png',
-        no: '1001', gender: '男子', name: '青葉 陽太', kana: 'アオバ ヨウタ',
+        no: '1001', genderText: '性別: 男性', name: '青葉 陽太', kana: 'アオバ ヨウタ',
         birth: '2011年5月18日', school: '星野市立 第一中学校',
         club: 'サッカー部（地区大会準優勝）', council: '生徒会書記 / 漢字検定3級',
         reason: '情報処理を学び地域に貢献したい。',
@@ -88,7 +88,7 @@ window.SmartGansho.MaskEditor = (() => {
       },
       {
         fileName: 'サンプル_高嶺_花子.png',
-        no: '1002', gender: '女子', name: '高嶺 花子', kana: 'タカミネ ハナコ',
+        no: '1002', genderText: '性別: 女性', name: '高嶺 花子', kana: 'タカミネ ハナコ',
         birth: '2011年8月12日', school: '桜ヶ丘市立 南中学校',
         club: '吹奏楽部（部長）', council: '図書委員長 / 英語検定準2級',
         reason: 'AIやデータ活用に興味があるため。',
@@ -96,7 +96,7 @@ window.SmartGansho.MaskEditor = (() => {
       },
       {
         fileName: 'サンプル_朝倉_健太.png',
-        no: '1003', gender: '男子', name: '朝倉 健太', kana: 'アサクラ ケンタ',
+        no: '1003', genderText: '', name: '朝倉 健太', kana: 'アサクラ ケンタ',
         birth: '2011年11月3日', school: '緑ヶ丘中学校',
         club: '陸上部（長距離）', council: '保健委員 / 情報処理技能検定3級',
         reason: 'ものづくりとプログラミングを学びたい。',
@@ -112,7 +112,7 @@ window.SmartGansho.MaskEditor = (() => {
       ctx.fillStyle = '#0f172a'; ctx.font = 'bold 22px sans-serif';
       ctx.fillText('令和9年度 生徒調査書（架空サンプル）', 48, 64);
       ctx.font = '17px sans-serif';
-      ctx.fillText(`受検番号: ${s.no}    性別: ${s.gender}`, 48, 108);
+      ctx.fillText(s.genderText ? `受検番号: ${s.no}    ${s.genderText}` : `受検番号: ${s.no}`, 48, 108);
       ctx.fillText(`氏名: ${s.name}（${s.kana}）`, 48, 140);
       ctx.fillText(`生年月日: ${s.birth}`, 48, 172);
       ctx.fillText(`出身中学校: ${s.school}`, 48, 204);
