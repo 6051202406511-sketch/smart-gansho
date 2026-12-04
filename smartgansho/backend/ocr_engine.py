@@ -253,6 +253,19 @@ def _to_half_digits(s: str) -> str:
     return s.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
 
 
+def _normalize_gender_value(val: str) -> str:
+    s = (val or "").strip().lower()
+    if not s or re.match(r"^(?:未記載|不明|なし|空欄|-|ー|null|none)$", s):
+        return "未記載"
+    if "男" in s or s in ("m", "male"):
+        return "男性"
+    if "女" in s or s in ("f", "female"):
+        return "女性"
+    if "その他" in s or "other" in s:
+        return "その他"
+    return "未記載"
+
+
 def parse_text_to_structured(text: str) -> dict:
     norm_text = _to_half_digits(text)
     lines = [line.strip() for line in norm_text.splitlines() if line.strip()]
@@ -301,14 +314,20 @@ def parse_text_to_structured(text: str) -> dict:
         if not kana:
             kana = m_kana.group(2).strip()
 
-    gender_raw = find_after([r"性\s*別[:：\s]*(男子|女子|男|女|その他)"])
-    gender = "未記載"
-    if gender_raw in ("男", "男子"):
-        gender = "男子"
-    elif gender_raw in ("女", "女子"):
-        gender = "女子"
-    elif gender_raw == "その他":
-        gender = "その他"
+    uncertain_fields = []
+    gender_raw = find_after([r"性\s*別[:：\s]*(男性|女性|男子|女子|男|女|その他|未記載)"])
+    gender_evidence = f"性別: {gender_raw}" if gender_raw else ""
+    gender = _normalize_gender_value(gender_raw)
+
+    # 丸囲み形式（◯男・女 など）で明記されている場合の検出
+    if gender == "未記載":
+        for line in lines:
+            m_circle = re.search(r"[◯○◎●]\s*(男性|女性|男子|女子|男|女)", line)
+            if m_circle:
+                gender = _normalize_gender_value(m_circle.group(1))
+                gender_evidence = m_circle.group(0)
+                uncertain_fields.append("studentInfo.gender")
+                break
 
     birth = find_after([r"(?:生年月日)[:：\s]+(.+)"])
     school = find_after([r"(?:出身中学校|出身学校|中学校名|学校名)[:：\s]+(.+)"])
@@ -399,6 +418,7 @@ def parse_text_to_structured(text: str) -> dict:
             "name": name,
             "nameKana": kana,
             "gender": gender,
+            "genderEvidence": gender_evidence,
             "birthDate": birth,
             "middleSchoolName": school,
         },
@@ -406,7 +426,7 @@ def parse_text_to_structured(text: str) -> dict:
         "grades": grades,
         "activities": {"clubActivity": club, "studentCouncil": council},
         "remarks": {"recommendationReason": reason, "comprehensiveNotes": notes},
-        "uncertainFields": [],
+        "uncertainFields": uncertain_fields,
         "reviewAlerts": ["NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"],
     }
 
@@ -505,18 +525,21 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         "【ハルシネーション防止・絶対ルール】\n"
         "1. 汚い手書き文字や不鮮明で確信が持てない文字は、絶対に推測で別の似た漢字（例：来を釆にする等）に置き換えず、"
         "分からない1文字だけ ? にして出力してください。\n"
-        "2. 少しでも迷った箇所や読みにくい箇所がある項目名は、必ず uncertainFields 配列に入れてください。\n"
-        "3. 基本情報・出欠（1〜3年）・評定（1〜3年）・部活動・生徒会資格・志望理由・総合所見をすべて読み取ってください。\n"
-        "4. 黒塗り箇所や記載がない項目のみ空文字 \"\" にしてください（例文をそのままコピーしないこと）。\n\n"
+        "2. 【性別（gender）の厳守】絶対に氏名やフリガナから性別を推測しないでください！"
+        "書類内に「男性」「女性」「男子」「女子」「男」「女」「その他」や丸印が明確に記載されている場合のみ設定し、"
+        "その根拠文字を genderEvidence に書いてください。性別欄が無い・空欄・判別不能の場合は必ず gender を \"未記載\"、genderEvidence を \"\" にしてください。\n"
+        "3. 少しでも迷った箇所や読みにくい箇所がある項目名は、必ず uncertainFields 配列に入れてください。\n"
+        "4. 基本情報・出欠（1〜3年）・評定（1〜3年）・部活動・生徒会資格・志望理由・総合所見をすべて読み取ってください。\n"
+        "5. 黒塗り箇所や記載がない項目のみ空文字 \"\" にしてください（例文をそのままコピーしないこと）。\n\n"
         "【出力JSON形式の例】\n"
-        '{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"男子","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},'
+        '{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"未記載","genderEvidence":"","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},'
         '"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},'
         '"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},'
         '"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
         '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],'
         '"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},'
         '"remarks":{"recommendationReason":"記載されている志望理由","comprehensiveNotes":"記載されている総合所見"},'
-        '"uncertainFields":["remarks.recommendationReason"],"reviewAlerts":["手書き文字が不鮮明な箇所があります"]}\n'
+        '"uncertainFields":[],"reviewAlerts":[]}\n'
         f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」の9教科すべてについて出力してください。"
     )
 
@@ -559,6 +582,23 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         structured = _parse_json_with_repair(content)
     except Exception:
         structured = parse_text_to_structured(content)
+
+    # サーバー側でも根拠のない性別推測をブロック
+    s_info = structured.get("studentInfo")
+    if isinstance(s_info, dict):
+        g_val = _normalize_gender_value(str(s_info.get("gender", "")))
+        g_ev = str(s_info.get("genderEvidence", "")).strip()
+        if g_val != "未記載":
+            valid_ev = bool(g_ev and re.search(r"(?:男|女|その他|M|F|male|female)", g_ev, re.I) and not re.search(r"(?:名前|氏名|推測)", g_ev))
+            if not valid_ev:
+                s_info["gender"] = "未記載"
+                u_list = structured.setdefault("uncertainFields", [])
+                if isinstance(u_list, list) and "studentInfo.gender" not in u_list:
+                    u_list.append("studentInfo.gender")
+            else:
+                s_info["gender"] = g_val
+        else:
+            s_info["gender"] = "未記載"
 
     return {
         "engine_used": f"ollama ({model})",
