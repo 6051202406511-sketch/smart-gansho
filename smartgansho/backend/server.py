@@ -1,4 +1,5 @@
 import argparse
+import calendar
 import json
 import os
 import re
@@ -7,7 +8,7 @@ import sys
 import threading
 import time
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -56,18 +57,18 @@ class InstallRequest(BaseModel):
 
 
 class VaultSaveRequest(BaseModel):
-    graduationYm: str
+    graduationDate: str = ""
+    graduationYm: str = ""
     encryptedPayload: dict
 
 
 def get_safe_vault_dir() -> Path:
-    """OneDrive同期外・他ユーザー不可視・GitHubフォルダ外の安全な保存場所を返す"""
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        base = Path.home() / ".local" / "share"
     return base / "SmartGansho" / "data"
 
 
@@ -75,17 +76,33 @@ def get_vault_file_path() -> Path:
     return get_safe_vault_dir() / "vault.sgansho"
 
 
-def is_grad_expired(ym: str) -> bool:
-    m = re.match(r"^(\d{4})-(\d{2})$", (ym or "").strip())
-    if not m:
+def normalize_grad_date(val: str) -> str:
+    """YYYY-MM-DD または旧 YYYY-MM 形式を YYYY-MM-DD に正規化する"""
+    s = (val or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return s
+    m = re.match(r"^(\d{4})-(\d{2})$", s)
+    if m:
+        year, month = int(m.group(1)), int(m.group(2))
+        last_day = calendar.monthrange(year, month)[1]
+        return f"{year:04d}-{month:02d}-{last_day:02d}"
+    return ""
+
+
+def is_grad_expired(val: str) -> bool:
+    """指定された日付の翌日 0:00:00 を過ぎていたら期限超過と判定する"""
+    norm = normalize_grad_date(val)
+    if not norm:
         return False
-    year, month = int(m.group(1)), int(m.group(2))
-    exp = datetime(year + 1, 1, 1, 0, 0, 0) if month == 12 else datetime(year, month + 1, 1, 0, 0, 0)
-    return datetime.now() >= exp
+    try:
+        target_day = datetime.strptime(norm, "%Y-%m-%d")
+        exp = target_day + timedelta(days=1)
+        return datetime.now() >= exp
+    except Exception:
+        return False
 
 
 def check_and_purge_expired_vault() -> tuple[bool, dict]:
-    """保存されたファイルが卒業時期を越えていたら自動削除する"""
     vpath = get_vault_file_path()
     if not vpath.exists():
         return False, {}
@@ -94,13 +111,13 @@ def check_and_purge_expired_vault() -> tuple[bool, dict]:
     except Exception:
         return False, {}
 
-    ym = str(data.get("graduationYm", ""))
-    if is_grad_expired(ym):
+    grad_val = str(data.get("graduationDate") or data.get("graduationYm") or "")
+    if is_grad_expired(grad_val):
         try:
             vpath.unlink()
         except Exception:
             pass
-        return True, {"expiredYm": ym}
+        return True, {"expiredDate": normalize_grad_date(grad_val)}
     return False, data
 
 
@@ -163,20 +180,22 @@ def api_vault_info():
     vpath = get_vault_file_path()
     exists = vpath.exists()
     stat = vpath.stat() if exists else None
+    grad_date = normalize_grad_date(str(data.get("graduationDate") or data.get("graduationYm") or "")) if exists else ""
     return {
         "path": str(vpath),
         "exists": exists,
         "sizeBytes": stat.st_size if stat else 0,
         "updatedAt": data.get("updatedAt", "") if exists else "",
-        "graduationYm": data.get("graduationYm", "") if exists else "",
+        "graduationDate": grad_date,
         "expiredDeleted": expired,
     }
 
 
 @app.post("/api/vault/save")
 def api_vault_save(req: VaultSaveRequest):
+    grad_date = normalize_grad_date(req.graduationDate or req.graduationYm)
     vpath = get_vault_file_path()
-    if is_grad_expired(req.graduationYm):
+    if is_grad_expired(grad_date):
         if vpath.exists():
             try:
                 vpath.unlink()
@@ -188,7 +207,8 @@ def api_vault_save(req: VaultSaveRequest):
     vdir.mkdir(parents=True, exist_ok=True)
     payload = {
         "format": "smart_gansho_vault_v1",
-        "graduationYm": req.graduationYm,
+        "graduationDate": grad_date,
+        "graduationYm": grad_date[:7],
         "updatedAt": datetime.now().isoformat(timespec="seconds"),
         "encryptedPayload": req.encryptedPayload,
     }
