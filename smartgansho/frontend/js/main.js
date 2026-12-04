@@ -177,6 +177,18 @@
         lbl.appendChild(sp);
       }
     });
+
+    // 出欠テーブル各行（1〜3年）の黄色警告表示を更新
+    document.querySelectorAll('#attendanceBody tr[data-att-grade]').forEach((tr) => {
+      const gk = tr.getAttribute('data-att-grade');
+      const isAttWarn = uncertainFields.has(`attendance.${gk}`) || uncertainFields.has('attendance');
+      tr.style.background = isAttWarn ? 'var(--warn-bg)' : '';
+      const rsnInput = tr.querySelector('input[type="text"]');
+      if (rsnInput) {
+        rsnInput.style.background = isAttWarn ? 'var(--warn-bg)' : '';
+        rsnInput.style.borderColor = isAttWarn ? 'var(--warn-border)' : '';
+      }
+    });
   }
 
   function renderStep2() {
@@ -201,8 +213,6 @@
 
     document.getElementById('verifyTitle').textContent =
       `読み取り内容の確認・修正（${rep.isConfirmed ? '確認完了' : '未確認'}）`;
-
-    refreshStep2Warnings(rep);
 
     const vImg = document.getElementById('verifyImage');
     const noImg = document.getElementById('verifyNoImage');
@@ -242,14 +252,16 @@
 
     const attBody = document.getElementById('attendanceBody');
     attBody.innerHTML = '';
-    [['grade1', '1年'], ['grade2', '2年'], ['grade3', '3年']].forEach(([gk, label]) => {
+    const gradeKeys = ['grade1', 'grade2', 'grade3'];
+    [['grade1', '1年'], ['grade2', '2年'], ['grade3', '3年']].forEach(([gk, label], idx) => {
       const g = rep.attendance[gk];
       const tr = document.createElement('tr');
+      tr.setAttribute('data-att-grade', gk);
       tr.innerHTML = `<td><strong>${label}</strong></td>
         <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
         <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
         <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
-        <td><input type="text" value="${Utils.escapeHtml(g.reason)}"></td>`;
+        <td><div style="display:flex; gap:4px; align-items:center;"><input type="text" style="flex:1; min-width:110px;" value="${Utils.escapeHtml(g.reason)}"></div></td>`;
       const ins = tr.querySelectorAll('input');
       ins[0].oninput = () => {
         g.absentDays = Number(ins[0].value) || 0;
@@ -258,9 +270,49 @@
         refreshStep2Warnings(rep);
         persistReports();
       };
-      ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; persistReports(); };
-      ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; persistReports(); };
+      ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; refreshStep2Warnings(rep); persistReports(); };
+      ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; refreshStep2Warnings(rep); persistReports(); };
       ins[3].oninput = () => { g.reason = ins[3].value; refreshStep2Warnings(rep); persistReports(); };
+
+      // 学年ズレをワンクリックで入れ替える [↑][↓] ボタン
+      const reasonBox = ins[3].parentElement;
+      if (idx > 0) {
+        const btnUp = document.createElement('button');
+        btnUp.type = 'button';
+        btnUp.className = 'btn';
+        btnUp.style.padding = '3px 7px';
+        btnUp.title = `${idx}年次の理由と入れ替え`;
+        btnUp.textContent = '↑';
+        btnUp.onclick = () => {
+          const prevKey = gradeKeys[idx - 1];
+          const tmp = rep.attendance[prevKey].reason;
+          rep.attendance[prevKey].reason = rep.attendance[gk].reason;
+          rep.attendance[gk].reason = tmp;
+          persistReports();
+          renderStep2();
+          showToast(`${label} と ${idx}年 の理由を入れ替えました。`);
+        };
+        reasonBox.appendChild(btnUp);
+      }
+      if (idx < 2) {
+        const btnDown = document.createElement('button');
+        btnDown.type = 'button';
+        btnDown.className = 'btn';
+        btnDown.style.padding = '3px 7px';
+        btnDown.title = `${idx + 2}年次の理由と入れ替え`;
+        btnDown.textContent = '↓';
+        btnDown.onclick = () => {
+          const nextKey = gradeKeys[idx + 1];
+          const tmp = rep.attendance[nextKey].reason;
+          rep.attendance[nextKey].reason = rep.attendance[gk].reason;
+          rep.attendance[gk].reason = tmp;
+          persistReports();
+          renderStep2();
+          showToast(`${label} と ${idx + 2}年 の理由を入れ替えました。`);
+        };
+        reasonBox.appendChild(btnDown);
+      }
+
       attBody.appendChild(tr);
     });
     document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
@@ -287,6 +339,8 @@
       grBody.appendChild(tr);
     });
     document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+
+    refreshStep2Warnings(rep);
   }
 
   function renderSaveModePanel() {
@@ -703,13 +757,13 @@
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
     const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から読める文字だけをJSON形式で出力してください。
 
-【無理に埋めない・ハルシネーション防止ルール】
-1. 汚い手書きや薄い文字で自信がない箇所は、無理に推測して別の文字に当てないでください。読めない部分は ? と書くか空文字 "" のままにし、reviewAlerts に「〇〇欄の一部が読み取れませんでした」と素直に書いてください（あとで人の目で確認します）。
-2. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。
-3. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 "" にしてください。
-4. 【性別（gender）】絶対に氏名や写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、根拠を genderEvidence に書いてください。無ければ "未記載"、genderEvidence は "" にしてください。
-5. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。
-6. 現住所・保護者氏名・提出日などがあれば remarks.comprehensiveNotes に整理しても構いません。
+【無理に埋めない・ズレ防止ルール】
+1. 汚い手書きや薄い文字で自信がない箇所は無理に推測せず、読めない部分は ? と書くか空文字 "" のままにし、reviewAlerts に報告してください。
+2. 【出欠（attendance）の学年ズレ厳禁】1年次・2年次・3年次の表で、1年次の欄が空欄のときに2年次や3年次の欠席理由を左に詰めて1年次に入れないでください！必ず「第1学年 / 第2学年 / 第3学年」の行・列の対応を守り、空欄の学年の reason は "" にしてください（欠席0日の学年に他学年の理由を入れないこと）。
+3. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。
+4. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 "" にしてください。
+5. 【性別（gender）】絶対に氏名や写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、根拠を genderEvidence に書いてください。無ければ "未記載"、genderEvidence は "" にしてください。
+6. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。
 
 【出力JSON形式】
 {"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"uncertainFields":[],"reviewAlerts":[]}
@@ -894,485 +948,4 @@
       isConfirmed: false,
       uncertainFields: uncertain,
       reviewAlerts: alerts,
-      studentInfo: {
-        examNumber: toTextStr(info.examNumber ?? raw?.examNumber ?? raw?.['受検番号'] ?? raw?.['受験番号']),
-        name: toTextStr(info.name ?? raw?.name ?? raw?.['氏名']),
-        nameKana: toKatakana(rawKana),
-        gender,
-        birthDate: toTextStr(info.birthDate ?? raw?.birthDate ?? raw?.['生年月日']),
-        middleSchoolName: toTextStr(info.middleSchoolName ?? raw?.middleSchoolName ?? raw?.['出身中学校'] ?? raw?.['出身中学校名']),
-      },
-      attendance: {
-        grade1: normAtt(pickAttGrade(attSource, 1)),
-        grade2: normAtt(pickAttGrade(attSource, 2)),
-        grade3: normAtt(pickAttGrade(attSource, 3)),
-        totalAbsentDays: 0,
-        hasAttendanceAlert: false,
-      },
-      grades,
-      totals: { totalGrade1: 0, totalGrade2: 0, totalGrade3: 0, grandTotal: 0 },
-      activities: {
-        clubActivity: toTextStr(act.clubActivity ?? act.club ?? raw?.clubActivity ?? raw?.['部活動'] ?? raw?.['部活動・実績']),
-        studentCouncil: toTextStr(act.studentCouncil ?? act.council ?? act.qualifications ?? raw?.studentCouncil ?? raw?.['生徒会'] ?? raw?.['資格']),
-      },
-      remarks: {
-        recommendationReason: toTextStr(rem.recommendationReason ?? rem.reason ?? raw?.recommendationReason ?? raw?.reason ?? raw?.['志望理由'] ?? raw?.['志望動機'] ?? raw?.['推薦理由']),
-        comprehensiveNotes: toTextStr(rem.comprehensiveNotes ?? rem.notes ?? raw?.comprehensiveNotes ?? raw?.notes ?? raw?.['総合所見'] ?? raw?.['特記事項'] ?? raw?.['所見']),
-      },
-    });
-  }
-
-  // --- イベント配線 ---
-  document.getElementById('btnDarkMode').onclick = () => {
-    document.documentElement.classList.toggle('dark');
-    localStorage.setItem(Config.KEY_DARK, String(document.documentElement.classList.contains('dark')));
-    renderHeader();
-  };
-  document.getElementById('btnFontSize').onclick = () => {
-    document.documentElement.classList.toggle('text-large');
-    localStorage.setItem(Config.KEY_FONT, document.documentElement.classList.contains('text-large') ? 'large' : 'standard');
-    renderHeader();
-  };
-  [1, 2, 3].forEach((n) => {
-    document.getElementById('stepBtn' + n).onclick = () => { state.step = n; renderAll(); };
-  });
-  document.getElementById('btnBackTo1').onclick = () => { state.step = 1; renderAll(); };
-  document.getElementById('btnGoStep2From1').onclick = () => { state.step = 2; renderAll(); };
-  document.getElementById('btnGoStep3From2').onclick = () => { state.step = 3; renderAll(); };
-
-  document.getElementById('btnCheckOllama').onclick = () => checkAiStatus(false);
-  document.getElementById('btnOpenInstallModal').onclick = () => openInstallModal();
-  document.getElementById('btnInstallLater').onclick = () => document.getElementById('installModal').classList.remove('open');
-
-  document.getElementById('btnInstallStart').onclick = async () => {
-    const target = document.querySelector('input[name="installTarget"]:checked').value;
-    const model = document.getElementById('ollamaModelSelect').value;
-
-    document.getElementById('installErrorMsg').classList.add('hidden');
-    document.getElementById('installProgressArea').classList.remove('hidden');
-    document.getElementById('installBar').style.width = '5%';
-    document.getElementById('installStatusMsg').textContent = 'インストールを開始しています...';
-    document.getElementById('btnInstallStart').disabled = true;
-    document.getElementById('btnInstallLater').disabled = true;
-
-    try {
-      const res = await fetch(`${Config.API_BASE}/api/install`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target, model }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.detail || `エラー (${res.status})`);
-      pollInstallStatus();
-    } catch (err) {
-      document.getElementById('btnInstallStart').disabled = false;
-      document.getElementById('btnInstallLater').disabled = false;
-      const errBox = document.getElementById('installErrorMsg');
-      errBox.textContent = `開始できませんでした: ${err.message}`;
-      errBox.classList.remove('hidden');
-    }
-  };
-
-  function addImageFiles(files) {
-    Array.from(files).filter((f) => f.type.startsWith('image/')).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const doc = {
-          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          fileName: file.name,
-          rawDataUrl: String(reader.result),
-          redactions: [],
-        };
-        state.stagedDocs.push(doc);
-        if (!state.selectedStagedId) state.selectedStagedId = doc.id;
-        renderAll();
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-
-  document.getElementById('btnSelectFiles').onclick = () => document.getElementById('fileInput').click();
-  document.getElementById('fileInput').onchange = (e) => {
-    if (e.target.files.length) addImageFiles(e.target.files);
-    e.target.value = '';
-  };
-
-  document.getElementById('btnOpenCamera').onclick = async () => {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      document.getElementById('cameraFileInput').click();
-      return;
-    }
-    state.cameraShotCount = 0;
-    document.getElementById('cameraCapturedCount').textContent = '今回の撮影：0枚';
-    document.getElementById('cameraModal').classList.add('open');
-    await startCamera(false);
-  };
-
-  document.getElementById('btnSwitchCamera').onclick = async () => {
-    if (state.cameraDevices.length >= 2) {
-      state.cameraDeviceIdx = (state.cameraDeviceIdx + 1) % state.cameraDevices.length;
-      await startCamera(true);
-    } else {
-      state.cameraFacing = state.cameraFacing === 'environment' ? 'user' : 'environment';
-      await startCamera(false);
-    }
-  };
-
-  document.getElementById('btnCapturePhoto').onclick = () => {
-    const video = document.getElementById('cameraVideo');
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    if (!vw || !vh) {
-      showToast('カメラ映像の準備中です。少し待ってからもう一度押してください。');
-      return;
-    }
-    const cv = document.createElement('canvas');
-    cv.width = vw;
-    cv.height = vh;
-    const ctx = cv.getContext('2d');
-    ctx.drawImage(video, 0, 0, vw, vh);
-
-    state.cameraShotCount += 1;
-    const timeStr = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-    const doc = {
-      id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      fileName: `カメラ撮影_${state.cameraShotCount}_${timeStr}.jpg`,
-      rawDataUrl: cv.toDataURL('image/jpeg', 0.92),
-      redactions: [],
-    };
-    state.stagedDocs.push(doc);
-    if (!state.selectedStagedId) state.selectedStagedId = doc.id;
-    document.getElementById('cameraCapturedCount').textContent = `今回の撮影：${state.cameraShotCount}枚`;
-    showToast(`${state.cameraShotCount}枚目を撮影して追加しました。`);
-    renderStep1();
-  };
-
-  document.getElementById('btnCloseCamera').onclick = closeCameraModal;
-  document.getElementById('btnFallbackNativeCamera').onclick = () => {
-    closeCameraModal();
-    document.getElementById('cameraFileInput').click();
-  };
-  document.getElementById('cameraFileInput').onchange = (e) => {
-    if (e.target.files.length) addImageFiles(e.target.files);
-    e.target.value = '';
-  };
-  window.addEventListener('beforeunload', stopCamera);
-
-  const openEncryptedPicker = () => document.getElementById('resumeFileInput').click();
-  document.getElementById('btnResumeFile').onclick = openEncryptedPicker;
-  document.getElementById('btnImportEncrypted').onclick = openEncryptedPicker;
-  document.getElementById('resumeFileInput').onchange = (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) loadEncryptedUploadedFile(file);
-    e.target.value = '';
-  };
-  document.getElementById('btnResumeVaultFrom1').onclick = loadFromVaultFlow;
-
-  const dz = document.getElementById('dropZone');
-  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
-  dz.ondragleave = () => dz.classList.remove('dragover');
-  dz.ondrop = (e) => {
-    e.preventDefault();
-    dz.classList.remove('dragover');
-    if (e.dataTransfer.files.length) addImageFiles(e.dataTransfer.files);
-  };
-
-  document.getElementById('btnLoadSamples').onclick = () => {
-    state.stagedDocs = MaskEditor.createSampleDocs();
-    state.selectedStagedId = state.stagedDocs[0].id;
-    renderAll();
-    showToast('架空サンプル書類（3名分）を用意しました。');
-  };
-  document.querySelectorAll('.approval-chk').forEach((c) => { c.onchange = updateApprovalState; });
-
-  MaskEditor.initMaskSurface({
-    surfaceEl: document.getElementById('maskSurface'),
-    draftBoxEl: document.getElementById('maskDraftBox'),
-    getIsMaskMode: () => state.isMaskMode,
-    getSelectedDoc: () => state.stagedDocs.find((d) => d.id === state.selectedStagedId),
-    onChanged: renderStep1,
-  });
-
-  document.getElementById('btnToggleMask').onclick = () => { state.isMaskMode = !state.isMaskMode; renderStep1(); };
-  document.getElementById('btnUndoMask').onclick = () => {
-    const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId);
-    if (cur && cur.redactions.length) { cur.redactions.pop(); renderStep1(); }
-  };
-  document.getElementById('btnClearMask').onclick = () => {
-    const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId);
-    if (cur) { cur.redactions = []; renderStep1(); }
-  };
-
-  document.getElementById('btnStartOcr').onclick = async () => {
-    if (state.stagedDocs.length === 0) return;
-    const modal = document.getElementById('progressModal');
-    modal.classList.add('open');
-    state.elapsed = 0;
-    document.getElementById('progTimer').textContent = '経過時間: 0秒';
-    state.timerId = setInterval(() => {
-      state.elapsed++;
-      document.getElementById('progTimer').textContent = `経過時間: ${state.elapsed}秒`;
-    }, 1000);
-
-    let fallbackWarn = '';
-    const added = [];
-    for (let i = 0; i < state.stagedDocs.length; i++) {
-      const doc = state.stagedDocs[i];
-      document.getElementById('progCountText').textContent = `全 ${state.stagedDocs.length}件中 ${i + 1}件目を処理中`;
-      document.getElementById('progBar').style.width = `${Math.round(((i + 0.2) / state.stagedDocs.length) * 100)}%`;
-      document.getElementById('progStageText').textContent = '画像を軽量化しています...';
-      document.getElementById('mini1').textContent = '⏳ 1. 画像の軽量化・黒塗り反映';
-      document.getElementById('mini2').textContent = '○ 2. ローカルAI 文字読み取り';
-      document.getElementById('mini3').textContent = '○ 3. 項目整理・要確認チェック';
-
-      const imgUrl = await MaskEditor.prepareImage(doc.rawDataUrl, doc.redactions);
-      document.getElementById('mini1').textContent = '✓ 1. 画像の軽量化・黒塗り反映';
-      document.getElementById('mini2').textContent = '⏳ 2. ローカルAI で読み取り中...';
-      document.getElementById('progBar').style.width = `${Math.round(((i + 0.55) / state.stagedDocs.length) * 100)}%`;
-      document.getElementById('progStageText').textContent = 'AIが文字を読み取っています...';
-
-      let raw = {}, msg = '';
-      try {
-        raw = await runAiOcr(imgUrl);
-      } catch (e) {
-        msg = e instanceof Error ? e.message : '接続エラー';
-        fallbackWarn = msg;
-      }
-
-      document.getElementById('mini2').textContent = '✓ 2. ローカルAI 文字読み取り';
-      document.getElementById('mini3').textContent = '✓ 3. 項目整理・要確認チェック';
-      document.getElementById('progBar').style.width = `${Math.round(((i + 1) / state.stagedDocs.length) * 100)}%`;
-      added.push(normalizeReport(raw, doc, imgUrl, msg));
-    }
-
-    clearInterval(state.timerId);
-    modal.classList.remove('open');
-    state.reports.push(...added);
-    state.selectedReportId = added[0]?.id || state.selectedReportId;
-    state.stagedDocs = [];
-    state.selectedStagedId = null;
-    persistReports();
-
-    const b1 = document.getElementById('step1Banner');
-    if (fallbackWarn) {
-      b1.textContent = `一部または全部でAIに接続できなかったため手入力確認モードで開きました（${fallbackWarn}）`;
-      b1.classList.remove('hidden');
-    } else b1.classList.add('hidden');
-
-    state.step = 2;
-    renderAll();
-    showToast(`${added.length}件の書類を読み取りました。原本と見比べて確認してください。`);
-  };
-
-  const bindField = (id, fn) => {
-    document.getElementById(id).oninput = (e) => {
-      const rep = state.reports.find((r) => r.id === state.selectedReportId);
-      if (rep) {
-        fn(rep, e.target.value);
-        refreshStep2Warnings(rep);
-        persistReports();
-      }
-    };
-  };
-  bindField('f_name', (r, v) => { r.studentInfo.name = v; });
-  bindField('f_nameKana', (r, v) => { r.studentInfo.nameKana = v; });
-  document.getElementById('f_nameKana').onblur = (e) => {
-    const rep = state.reports.find((r) => r.id === state.selectedReportId);
-    if (rep) {
-      const converted = toKatakana(e.target.value);
-      e.target.value = converted;
-      rep.studentInfo.nameKana = converted;
-      refreshStep2Warnings(rep);
-      persistReports();
-    }
-  };
-  bindField('f_birthDate', (r, v) => { r.studentInfo.birthDate = v; });
-  bindField('f_middleSchoolName', (r, v) => { r.studentInfo.middleSchoolName = v; });
-  bindField('f_examNumber', (r, v) => { r.studentInfo.examNumber = v; });
-  document.getElementById('f_gender').onchange = (e) => {
-    const rep = state.reports.find((r) => r.id === state.selectedReportId);
-    if (rep) {
-      rep.studentInfo.gender = e.target.value;
-      rep.genderManualVerified = true;
-      rep.uncertainFields = (rep.uncertainFields || []).filter((x) => x !== 'studentInfo.gender');
-      refreshStep2Warnings(rep);
-      persistReports();
-    }
-  };
-  bindField('f_club', (r, v) => { r.activities.clubActivity = v; });
-  bindField('f_council', (r, v) => { r.activities.studentCouncil = v; });
-  bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; });
-  bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; });
-
-  document.getElementById('btnZoomIn').onclick = () => { state.zoom = Math.min(2.5, state.zoom + 0.25); renderStep2(); };
-  document.getElementById('btnZoomOut').onclick = () => { state.zoom = Math.max(0.5, state.zoom - 0.25); renderStep2(); };
-  document.getElementById('btnZoomReset').onclick = () => { state.zoom = 1; state.rotate = 0; renderStep2(); };
-  document.getElementById('btnRotate').onclick = () => { state.rotate = (state.rotate + 90) % 360; renderStep2(); };
-
-  const handleConfirmReport = () => {
-    const rep = state.reports.find((r) => r.id === state.selectedReportId);
-    if (!rep) return;
-
-    const { warnings } = inspectReportSafe(rep);
-    const highWarnings = warnings.filter((w) => w.severity === 'high');
-    if (highWarnings.length > 0) {
-      const summary = highWarnings.slice(0, 3).map((w) => `・${w.message}`).join('\n');
-      const ok = confirm(
-        `【確認】おかしな日本語や誤認識の疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
-      );
-      if (!ok) return;
-    }
-
-    rep.isConfirmed = true;
-    persistReports();
-    const next = state.reports.find((r) => !r.isConfirmed);
-    if (next) {
-      state.selectedReportId = next.id;
-      showToast('確認完了として保存しました。次の生徒を表示します。');
-    } else {
-      state.step = 3;
-      showToast('全員の確認が完了しました。名簿を出力できます。');
-    }
-    renderAll();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-  document.getElementById('btnConfirmReport').onclick = handleConfirmReport;
-  const btnBottom = document.getElementById('btnConfirmReportBottom');
-  if (btnBottom) btnBottom.onclick = handleConfirmReport;
-
-  document.querySelectorAll('input[name="saveMode"]').forEach((radio) => {
-    radio.onchange = () => {
-      state.saveMode = radio.value;
-      Storage.setSaveMode(state.saveMode);
-      renderSaveModePanel();
-    };
-  });
-
-  document.getElementById('btnExportEncrypted').onclick = async () => {
-    if (!state.reports.length) { alert('保存する名簿データがありません。'); return; }
-    const pass = await askPassword({
-      title: '暗号化ファイル (.sgansho) を保存',
-      desc: 'このファイルを保護するためのパスワード（4文字以上）を決めてください。',
-      requireConfirm: true,
-    });
-    if (!pass) return;
-    try {
-      await Exporter.exportEncryptedFile(state.reports, state.graduationYm, pass);
-      showToast('暗号化名簿（.sgansho）をダウンロードしました。安全なフォルダへ移動してください。');
-    } catch (err) {
-      alert(`保存エラー：\n${err.message}`);
-    }
-  };
-
-  document.getElementById('btnVaultSaveNow').onclick = async () => {
-    if (!state.vaultInfo) {
-      alert('専用フォルダ保存を使うには start_windows.bat（または start_mac.command）からアプリを開いてください。');
-      return;
-    }
-    if (!state.reports.length) { alert('保存する名簿データがありません。'); return; }
-    const pass = await askPassword({
-      title: '専用ローカルフォルダへ暗号化保存',
-      desc: 'このPCの専用フォルダに暗号化して保存します。復元に使う合言葉（4文字以上）を入力してください。',
-      requireConfirm: true,
-    });
-    if (!pass) return;
-    try {
-      state.sessionVaultPassword = pass;
-      const res = await saveToVault(pass);
-      if (res.expiredDeleted) {
-        showToast('卒業時期が過去のため保存せず削除しました。');
-      } else {
-        showToast('専用ローカルフォルダへ暗号化保存しました（以降この画面を開いている間は自動更新されます）。');
-      }
-    } catch (err) {
-      alert(`保存に失敗しました：\n${err.message}`);
-    }
-  };
-
-  document.getElementById('btnVaultLoadNow').onclick = loadFromVaultFlow;
-
-  document.getElementById('btnVaultDeleteNow').onclick = async () => {
-    if (!state.vaultInfo) return;
-    if (!confirm('専用ローカルフォルダ内の暗号化ファイルを削除しますか？')) return;
-    try {
-      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' });
-      state.sessionVaultPassword = '';
-      await refreshVaultInfo();
-      showToast('専用ローカルフォルダのファイルを削除しました。');
-    } catch (err) {
-      alert(`削除に失敗しました: ${err.message}`);
-    }
-  };
-
-  document.getElementById('graduationYm').onchange = async (e) => {
-    state.graduationYm = e.target.value;
-    persistReports();
-    if (Storage.isGradExpired(state.graduationYm) && state.vaultInfo && state.vaultInfo.exists) {
-      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
-      await refreshVaultInfo();
-      showToast(`卒業時期（${state.graduationYm}）を過ぎているため専用フォルダのデータも自動削除しました。`);
-    }
-    renderAll();
-  };
-
-  document.getElementById('searchInput').oninput = (e) => { state.searchTerm = e.target.value; renderStep3(); };
-  document.querySelectorAll('.filter-btn').forEach((btn) => {
-    btn.onclick = () => {
-      state.filterMode = btn.getAttribute('data-filter');
-      document.querySelectorAll('.filter-btn').forEach((b) => b.classList.toggle('btn-primary', b === btn));
-      renderStep3();
-    };
-  });
-
-  document.getElementById('btnExportXlsx').onclick = () => {
-    if (!state.reports.length) return;
-    Exporter.exportXlsx(state.reports);
-    showToast('Excel名簿（.xlsx）をダウンロードしました。');
-  };
-  document.getElementById('btnExportCsv').onclick = () => {
-    if (!state.reports.length) return;
-    Exporter.exportCsv(state.reports);
-    showToast('CSVファイルをダウンロードしました。');
-  };
-  document.getElementById('btnExportJson').onclick = () => {
-    if (!state.reports.length) return;
-    Exporter.exportJson(state.reports, state.graduationYm);
-    showToast('JSONファイルをダウンロードしました。');
-  };
-
-  const openPurge = () => document.getElementById('purgeModal').classList.add('open');
-  document.getElementById('btnPurgeOpen').onclick = openPurge;
-  document.getElementById('btnPurgeStep3').onclick = openPurge;
-  document.getElementById('btnCancelPurge').onclick = () => document.getElementById('purgeModal').classList.remove('open');
-  document.getElementById('btnConfirmPurge').onclick = async () => {
-    const alsoVault = document.getElementById('chkPurgeVault').checked;
-    state.stagedDocs = [];
-    state.selectedStagedId = null;
-    state.reports = [];
-    state.selectedReportId = null;
-    state.sessionVaultPassword = '';
-    Storage.clearAllReports();
-
-    if (alsoVault && state.vaultInfo) {
-      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
-      await refreshVaultInfo();
-    }
-
-    document.getElementById('purgeModal').classList.remove('open');
-    state.step = 1;
-    renderAll();
-    showToast(alsoVault ? 'すべてのデータと専用ローカルフォルダのファイルを消去しました。' : 'ブラウザ内のすべてのデータを消去しました。');
-  };
-
-  // --- 初期化 ---
-  document.getElementById('graduationYm').value = state.graduationYm;
-  const loaded = Storage.loadReports(state.graduationYm);
-  state.reports = loaded.reports;
-  if (state.reports.length > 0) state.selectedReportId = state.reports[0].id;
-  if (loaded.expiredDeleted) {
-    showToast(`卒業時期（${state.graduationYm}）を経過していたため保存データを自動削除しました。`);
-  }
-  renderAll();
-  checkAiStatus(true);
-  refreshVaultInfo();
-})();
+      studentInfo
