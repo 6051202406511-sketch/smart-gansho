@@ -544,19 +544,17 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
 
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
-        "日本の高校入試書類（入学願書・調査書・生徒報告書）から手書き文字も含め正確に読み取り、"
-        "JSON形式のみで出力してください。\n\n"
-        "【最重要ルール】\n"
-        "1. 「志望理由」「推薦理由」欄の枠内に書かれた文章は、薄い鉛筆やマーカーが重なっていても注意深く読み取り、"
-        "改行を繋げて必ず remarks.recommendationReason に入れてください。\n"
-        "2. 不鮮明でどうしても読めない1文字だけは推測で似た漢字（例：来を釆にする等）に置き換えず ? にしてください。\n"
-        "3. フリガナ（nameKana）は、書類にフリガナの記載がある場合のみ【必ず全角カタカナ】で出力してください。"
-        "書類にフリガナ欄自体が無い・空欄の場合は推測せず \"\" にしてください。\n"
-        "4. 【性別（gender）】絶対に氏名や顔写真から性別を推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、"
-        "その根拠を genderEvidence に入れてください。記載が無ければ必ず \"未記載\"、genderEvidence は \"\" にしてください。\n"
-        "5. 「無遅刻・無欠席」と書かれている場合は欠席・遅刻を 0 にしてください。\n"
-        "6. 現住所・保護者氏名・提出日などの補足情報があれば remarks.comprehensiveNotes に整理して書いても構いません（志望理由欄には混ぜないこと）。\n\n"
-        "【出力JSON形式（remarksを先に記述）】\n"
+        "日本の高校入試書類（入学願書・調査書・生徒報告書）から読める文字だけをJSON形式で出力してください。\n\n"
+        "【無理に埋めない・ハルシネーション防止ルール】\n"
+        "1. 汚い手書きや薄い文字で自信がない箇所は、無理に推測して別の文字に当てないでください。"
+        "読めない部分は ? と書くか空文字 \"\" のままにし、reviewAlerts に「〇〇欄の一部が読み取れませんでした」と素直に書いてください（あとで人の目で確認します）。\n"
+        "2. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。\n"
+        "3. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 \"\" にしてください。\n"
+        "4. 【性別（gender）】絶対に氏名や顔写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、"
+        "根拠を genderEvidence に書いてください。無ければ \"未記載\"、genderEvidence は \"\" にしてください。\n"
+        "5. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。\n"
+        "6. 現住所・保護者氏名・提出日などがあれば remarks.comprehensiveNotes に整理しても構いません。\n\n"
+        "【出力JSON形式】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
         '"activities":{"clubActivity":"","studentCouncil":""},'
@@ -565,7 +563,7 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
         '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある教科をすべて出力（1〜3年の区別がない願書単体表の場合は grade3 に入れる）。"
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある教科を出力（学年区別のない表は grade3）。"
     )
 
     def post_chat(use_think_false: bool) -> requests.Response:
@@ -608,7 +606,6 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     except Exception:
         structured = parse_text_to_structured(content)
 
-    # サーバー側でもフリガナのカタカナ統一と、根拠のない性別推測ブロックを実行
     s_info = structured.get("studentInfo")
     if isinstance(s_info, dict):
         if "nameKana" in s_info:
