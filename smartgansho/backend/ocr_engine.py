@@ -422,6 +422,7 @@ def parse_text_to_structured(text: str) -> dict:
                         return sub
         return None
 
+    # パターン1：横並びの表（例: "国語 3 4 5"）
     for line in lines:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
@@ -431,23 +432,29 @@ def parse_text_to_structured(text: str) -> dict:
                 grade_map[sub]["grade2"] = int(m3.group(2))
                 grade_map[sub]["grade3"] = int(m3.group(3))
 
+    # パターン2：学年別セクション（「1年」＋教科名or評定があれば柔軟に判定）
     current_grade = None
     for line in lines:
-        if re.search(r"(?:1\s*年(?:次|生)?\s*評定|第\s*1\s*学年.*評定|1\s*年評定)", line):
-            current_grade = "grade1"
-        elif re.search(r"(?:2\s*年(?:次|生)?\s*評定|第\s*2\s*学年.*評定|2\s*年評定)", line):
-            current_grade = "grade2"
-        elif re.search(r"(?:3\s*年(?:次|生)?\s*評定|第\s*3\s*学年.*評定|3\s*年評定)", line):
-            current_grade = "grade3"
+        if re.search(r"(?:令和|平成|昭和|年生まれ|欠席|遅刻|早退)", line):
+            continue
+        has_sub_or_label = bool(re.search(r"(?:評定|詳定|平定|国語|社会|数学|理科|英語|保体)", line))
+        if has_sub_or_label:
+            if re.search(r"(?:^|[\s　])(?:第\s*1\s*学年|1\s*年(?:次|生)?)", line):
+                current_grade = "grade1"
+            elif re.search(r"(?:^|[\s　])(?:第\s*2\s*学年|2\s*年(?:次|生)?)", line):
+                current_grade = "grade2"
+            elif re.search(r"(?:^|[\s　])(?:第\s*3\s*学年|3\s*年(?:次|生)?)", line):
+                current_grade = "grade3"
 
         if current_grade:
             for sub in SUBJECTS:
                 if grade_map[sub][current_grade] is None:
                     pat = sub_pattern(sub)
-                    m_single = re.search(rf"{pat}\s*[:：]?\s*([1-5])", line)
+                    m_single = re.search(rf"{pat}[^\d\n]{{0,4}}([1-5])", line)
                     if m_single:
                         grade_map[sub][current_grade] = int(m_single.group(1))
 
+    # パターン3：入学願書などの「上の行に教科名が並び、次の行に数字が並ぶ」横列対応
     has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for idx, line in enumerate(lines[:-1]):
@@ -463,13 +470,21 @@ def parse_text_to_structured(text: str) -> dict:
                             grade_map[sub]["grade3"] = int(val)
                     break
 
+    # パターン4：見出しが取れなかった場合、同じ教科が3回出れば1〜3年、1回なら3年へ入れる
     has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
-            m_g = re.search(rf"{pat}\s*[:：]?\s*([1-5])", norm_text)
-            if m_g:
-                grade_map[sub]["grade3"] = int(m_g.group(1))
+            matches = re.findall(rf"{pat}[^\d\n]{{0,4}}([1-5])", norm_text)
+            if len(matches) >= 3:
+                grade_map[sub]["grade1"] = int(matches[0])
+                grade_map[sub]["grade2"] = int(matches[1])
+                grade_map[sub]["grade3"] = int(matches[2])
+            elif len(matches) == 2:
+                grade_map[sub]["grade2"] = int(matches[0])
+                grade_map[sub]["grade3"] = int(matches[1])
+            elif len(matches) == 1:
+                grade_map[sub]["grade3"] = int(matches[0])
 
     grades = [v for v in grade_map.values() if any(v[g] is not None for g in ("grade1", "grade2", "grade3"))]
 
@@ -631,26 +646,28 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     prompt = (
         "日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、"
         "JSON形式のみで出力してください。\n\n"
-        "【最重要ルール（志望理由の必須記入・コピー禁止・不安申告）】\n"
+        "【最重要ルール】\n"
         "1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 \"\" にせず、"
         "読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。"
-        "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れて「不安です」と知らせてください。\n"
+        "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れてください。\n"
         "2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。\n"
-        "3. 【出欠理由のコピー絶対禁止！】ある1つの学年（例：2年だけ）に書かれた欠席理由（「体調不良」など）を、"
-        "他の学年にコピーして1・2・3年すべてに入れないでください！理由が書かれているその学年だけに入れ、書かれていない学年の reason は必ず \"\" にしてください。\n"
-        "4. 【評定（grades）】評定（1〜5）がある教科をすべて読み取り、grades 配列に出力してください（学年区別がない表は grade3）。\n"
+        "3. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。"
+        "書かれている学年の reason だけに入れ、他は \"\" にしてください。\n"
+        "4. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、"
+        "必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！1年次を grade3 に入れたり、2年・3年を省略したりしないこと"
+        "（※学年が1つだけの単年度表のときだけ grade3 に入れ、他は null）。\n"
         "5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
         "6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
-        "【出力JSON形式】\n"
+        "【出力JSON形式（1年・2年・3年すべて埋まった調査書の例）】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
         '"activities":{"clubActivity":"","studentCouncil":""},'
         '"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
-        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}],'
+        '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科を出力してください。"
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科（最大9教科すべて）を出力してください。"
     )
 
     def post_chat(use_think_false: bool) -> requests.Response:
