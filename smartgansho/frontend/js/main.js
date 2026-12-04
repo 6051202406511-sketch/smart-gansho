@@ -686,18 +686,19 @@
 
   async function callDirectOllama(base64Url, model) {
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
-    const prompt = `日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、JSON形式のみで出力してください。
+    const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から手書き文字も含め正確に読み取り、JSON形式のみで出力してください。
 
-【ハルシネーション防止・絶対ルール】
-1. 汚い手書き文字や不鮮明で確信が持てない文字は、絶対に推測で別の似た漢字（例：来を釆にする等）に置き換えず、分からない1文字だけ ? にして出力してください。
-2. 【性別（gender）の厳守】絶対に氏名やフリガナから性別を推測しないでください！書類内に「男性」「女性」「男子」「女子」「男」「女」「その他」や丸印が明確に記載されている場合のみ設定し、その根拠文字を genderEvidence に書いてください。性別欄が無い・空欄・判別不能の場合は必ず gender を "未記載"、genderEvidence を "" にしてください。
-3. 少しでも迷った箇所や読みにくい箇所がある項目名は、必ず uncertainFields 配列に入れてください。
-4. 出欠の記録（1〜3年）・評定（1〜3年）・部活動（clubActivity）・生徒会/資格（studentCouncil）・志望理由（recommendationReason）・総合所見（comprehensiveNotes）を読み取ってください。
-5. 記載がない項目のみ空文字 "" にしてください（例文はコピーしないこと）。
+【最重要ルール】
+1. 「志望理由」「推薦理由」欄の枠内に書かれた文章は、薄い鉛筆やマーカーが重なっていても注意深く読み取り、改行を繋げて必ず remarks.recommendationReason に入れてください。
+2. 不鮮明でどうしても読めない1文字だけは推測で似た漢字（例：来を釆にする等）に置き換えず ? にしてください。
+3. フリガナ（nameKana）は、書類にフリガナの記載がある場合のみ【必ず全角カタカナ】で出力してください。書類にフリガナ欄自体が無い・空欄の場合は推測せず "" にしてください。
+4. 【性別（gender）】絶対に氏名や顔写真から性別を推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、その根拠を genderEvidence に入れてください。記載が無ければ必ず "未記載"、genderEvidence は "" にしてください。
+5. 「無遅刻・無欠席」と書かれている場合は欠席・遅刻を 0 にしてください。
+6. 現住所・保護者氏名・提出日などの補足情報があれば remarks.comprehensiveNotes に整理して書いても構いません（志望理由欄には混ぜないこと）。
 
-【出力JSON形式の例】
-{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"未記載","genderEvidence":"","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},"remarks":{"recommendationReason":"記載されている志望理由","comprehensiveNotes":"記載されている総合所見"},"uncertainFields":[],"reviewAlerts":[]}
-※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」の9教科すべてについて出力してください。JSON以外は出力しないでください。`;
+【出力JSON形式（remarksを先に記述）】
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"uncertainFields":[],"reviewAlerts":[]}
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある教科をすべて出力（1〜3年の区別がない願書単体表の場合は grade3 に入れる）。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
@@ -758,6 +759,14 @@
     if (v === null || v === undefined) return '';
     if (Array.isArray(v)) return v.map((x) => String(x || '').trim()).filter(Boolean).join('、');
     return String(v).trim();
+  }
+
+  // フリガナのひらがな・半角カナをすべて全角カタカナへ統一変換する
+  function toKatakana(v) {
+    let s = toTextStr(v);
+    if (!s) return '';
+    if (typeof s.normalize === 'function') s = s.normalize('NFKC');
+    return s.replace(/[\u3041-\u3096]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
   }
 
   function pickAttGrade(attRaw, gradeNum) {
@@ -848,7 +857,6 @@
 
     const uncertain = Array.isArray(raw?.uncertainFields) ? [...raw.uncertainFields] : [];
 
-    // 名前からの性別推測ハルシネーションをプログラム側で検証・阻止する
     let gender = normalizeGender(info.gender ?? raw?.gender ?? raw?.['性別']);
     const genderEvidence = toTextStr(info.genderEvidence ?? raw?.genderEvidence ?? '');
     if (gender !== '未記載' && raw && Object.keys(raw).length > 0) {
@@ -859,6 +867,8 @@
         if (!uncertain.includes('studentInfo.gender')) uncertain.push('studentInfo.gender');
       }
     }
+
+    const rawKana = toTextStr(info.nameKana ?? raw?.nameKana ?? raw?.['フリガナ'] ?? raw?.['ふりがな']);
 
     return Storage.recalcReport({
       id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -873,7 +883,7 @@
       studentInfo: {
         examNumber: toTextStr(info.examNumber ?? raw?.examNumber ?? raw?.['受検番号'] ?? raw?.['受験番号']),
         name: toTextStr(info.name ?? raw?.name ?? raw?.['氏名']),
-        nameKana: toTextStr(info.nameKana ?? raw?.nameKana ?? raw?.['フリガナ'] ?? raw?.['ふりがな']),
+        nameKana: toKatakana(rawKana),
         gender,
         birthDate: toTextStr(info.birthDate ?? raw?.birthDate ?? raw?.['生年月日']),
         middleSchoolName: toTextStr(info.middleSchoolName ?? raw?.middleSchoolName ?? raw?.['出身中学校'] ?? raw?.['出身中学校名']),
@@ -1152,6 +1162,16 @@
   };
   bindField('f_name', (r, v) => { r.studentInfo.name = v; });
   bindField('f_nameKana', (r, v) => { r.studentInfo.nameKana = v; });
+  document.getElementById('f_nameKana').onblur = (e) => {
+    const rep = state.reports.find((r) => r.id === state.selectedReportId);
+    if (rep) {
+      const converted = toKatakana(e.target.value);
+      e.target.value = converted;
+      rep.studentInfo.nameKana = converted;
+      refreshStep2Warnings(rep);
+      persistReports();
+    }
+  };
   bindField('f_birthDate', (r, v) => { r.studentInfo.birthDate = v; });
   bindField('f_middleSchoolName', (r, v) => { r.studentInfo.middleSchoolName = v; });
   bindField('f_examNumber', (r, v) => { r.studentInfo.examNumber = v; });
