@@ -81,24 +81,70 @@ window.SmartGansho.CryptoVault = (() => {
 
 window.SmartGansho.Storage = (() => {
   const { Config } = window.SmartGansho;
+  const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
-  function getDefaultGradYm() {
-    const d = new Date();
-    const y = d.getMonth() >= 3 ? d.getFullYear() + 1 : d.getFullYear();
-    return `${y}-03`;
+  function toYmd(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
 
-  function isGradExpired(ym) {
-    const m = /^(\d{4})-(\d{2})$/.exec(ym || '');
-    if (!m) return false;
-    return Date.now() >= new Date(Number(m[1]), Number(m[2]), 1, 0, 0, 0).getTime();
+  function parseYmdLocal(dateStr) {
+    const norm = normalizeGradDate(dateStr);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(norm);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0);
+  }
+
+  function getDefaultGradDate() {
+    const d = new Date();
+    const y = d.getMonth() >= 3 ? d.getFullYear() + 1 : d.getFullYear();
+    return `${y}-03-31`;
+  }
+
+  function normalizeGradDate(val) {
+    const s = String(val || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const m = /^(\d{4})-(\d{2})$/.exec(s);
+    if (m) {
+      const lastDay = new Date(Number(m[1]), Number(m[2]), 0).getDate();
+      return `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  function getWeekdayIndex(dateStr) {
+    const d = parseYmdLocal(dateStr);
+    return d ? d.getDay() : null;
+  }
+
+  function formatDateWithWeekday(dateStr) {
+    const d = parseYmdLocal(dateStr);
+    if (!d) return '';
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAYS[d.getDay()]}曜日）`;
+  }
+
+  function shiftDateToWeekdayInSameWeek(baseDateStr, targetWeekdayIdx) {
+    const d = parseYmdLocal(baseDateStr) || new Date();
+    const curIdx = d.getDay();
+    const diff = Number(targetWeekdayIdx) - curIdx;
+    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff);
+    return toYmd(next);
+  }
+
+  function isGradExpired(dateStr) {
+    const d = parseYmdLocal(dateStr);
+    if (!d) return false;
+    const expiry = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0).getTime();
+    return Date.now() >= expiry;
   }
 
   function loadInitialSettings() {
     if (localStorage.getItem(Config.KEY_DARK) === 'true') document.documentElement.classList.add('dark');
     if (localStorage.getItem(Config.KEY_FONT) === 'large') document.documentElement.classList.add('text-large');
+    const rawSaved = localStorage.getItem(Config.KEY_GRAD_YM);
+    const graduationDate = normalizeGradDate(rawSaved) || getDefaultGradDate();
     return {
-      graduationYm: localStorage.getItem(Config.KEY_GRAD_YM) || getDefaultGradYm(),
+      graduationDate,
       saveMode: localStorage.getItem(Config.KEY_SAVE_MODE) || 'mode1',
     };
   }
@@ -107,8 +153,8 @@ window.SmartGansho.Storage = (() => {
     localStorage.setItem(Config.KEY_SAVE_MODE, mode);
   }
 
-  function loadReports(graduationYm) {
-    if (isGradExpired(graduationYm)) {
+  function loadReports(graduationDate) {
+    if (isGradExpired(graduationDate)) {
       localStorage.removeItem(Config.KEY_REPORTS);
       return { reports: [], expiredDeleted: true };
     }
@@ -120,9 +166,10 @@ window.SmartGansho.Storage = (() => {
     }
   }
 
-  function saveTextReports(reports, graduationYm) {
-    localStorage.setItem(Config.KEY_GRAD_YM, graduationYm);
-    if (isGradExpired(graduationYm)) {
+  function saveTextReports(reports, graduationDate) {
+    const normDate = normalizeGradDate(graduationDate) || getDefaultGradDate();
+    localStorage.setItem(Config.KEY_GRAD_YM, normDate);
+    if (isGradExpired(normDate)) {
       localStorage.removeItem(Config.KEY_REPORTS);
       return { expiredDeleted: reports.length > 0 };
     }
@@ -167,7 +214,12 @@ window.SmartGansho.Storage = (() => {
   }
 
   return {
-    getDefaultGradYm,
+    toYmd,
+    getDefaultGradDate,
+    normalizeGradDate,
+    getWeekdayIndex,
+    formatDateWithWeekday,
+    shiftDateToWeekdayInSameWeek,
     isGradExpired,
     loadInitialSettings,
     setSaveMode,
@@ -180,7 +232,7 @@ window.SmartGansho.Storage = (() => {
 })();
 
 window.SmartGansho.Exporter = (() => {
-  const { Config, Utils, CryptoVault } = window.SmartGansho;
+  const { Config, Utils, CryptoVault, Storage } = window.SmartGansho;
 
   const crcTable = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -274,7 +326,7 @@ window.SmartGansho.Exporter = (() => {
       r.activities.clubActivity, r.activities.studentCouncil, r.remarks.recommendationReason, r.remarks.comprehensiveNotes,
     ])];
     const blob = buildZipBlob([
-      { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-package.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-package.spreadsheetml.worksheet+xml"/></Types>' },
       { name: '_rels/.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
       { name: 'xl/workbook.xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="調査書_名簿一覧" sheetId="1" r:id="rId1"/></sheets></workbook>' },
       { name: 'xl/_rels/workbook.xml.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
@@ -296,21 +348,23 @@ window.SmartGansho.Exporter = (() => {
     downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `高校入試_調査書名簿_${new Date().toISOString().slice(0, 10)}.csv`);
   }
 
-  function exportJson(reports, graduationYm) {
+  function exportJson(reports, graduationDate) {
     const data = {
       exportedAt: new Date().toISOString(),
-      graduationPeriod: graduationYm,
+      graduationDate,
+      graduationLabel: Storage.formatDateWithWeekday(graduationDate),
       records: reports.map((r) => ({ ...r, imageDataUrl: undefined })),
     };
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }), `高校入試_調査書データ_${new Date().toISOString().slice(0, 10)}.json`);
   }
 
-  async function exportEncryptedFile(reports, graduationYm, password) {
+  async function exportEncryptedFile(reports, graduationDate, password) {
     const textOnly = reports.map((r) => ({ ...r, imageDataUrl: '' }));
     const encryptedPayload = await CryptoVault.encryptData({ records: textOnly }, password);
     const wrapper = {
       format: 'smart_gansho_vault_v1',
-      graduationYm,
+      graduationDate,
+      graduationYm: String(graduationDate || '').slice(0, 7),
       exportedAt: new Date().toISOString(),
       encryptedPayload,
     };
