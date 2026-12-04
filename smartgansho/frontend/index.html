@@ -287,12 +287,24 @@
 
     <div class="banner-info grad-banner">
       <div>
-        <strong>卒業時期による自動削除設定（元画像は保存せずテキストのみ一時保持）</strong><br />
-        <span style="font-size:0.8rem;">設定した卒業月の翌月を過ぎると、ブラウザ内および専用フォルダ内のデータを自動削除します。</span>
+        <strong>卒業時期（年月日・曜日）による自動削除設定</strong><br />
+        <span style="font-size:0.8rem;">指定した日の翌日 0:00 を過ぎると、ブラウザ内および専用フォルダ内のデータを自動削除します。</span>
+        <div id="graduationWeekdayLabel" style="font-size:0.85rem; font-weight:700; margin-top:4px; color:var(--primary);"></div>
       </div>
-      <div style="display:flex; align-items:center; gap:8px;">
-        <label for="graduationYm" style="font-weight:700; font-size:0.85rem;">卒業時期:</label>
-        <input id="graduationYm" type="month" class="grad-input" />
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+        <label for="graduationDate" style="font-weight:700; font-size:0.85rem;">削除基準日:</label>
+        <input id="graduationDate" type="date" class="grad-input" />
+        <label for="graduationWeekdaySelect" style="font-weight:700; font-size:0.85rem;">曜日:</label>
+        <select id="graduationWeekdaySelect" class="inline-select">
+          <option value="0">日曜日</option>
+          <option value="1">月曜日</option>
+          <option value="2">火曜日</option>
+          <option value="3">水曜日</option>
+          <option value="4">木曜日</option>
+          <option value="5">金曜日</option>
+          <option value="6">土曜日</option>
+        </select>
+        <button id="btnGradTestYesterday" type="button" class="btn">テスト用：昨日（即削除）</button>
       </div>
     </div>
 
@@ -317,7 +329,7 @@
   </section>
 </main>
 
-<!-- カメラ撮影モーダル（PC / スマホ両対応） -->
+<!-- カメラ撮影モーダル -->
 <div id="cameraModal" class="modal-bg">
   <div class="modal-card" style="max-width:680px;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
