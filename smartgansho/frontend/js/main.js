@@ -13,7 +13,7 @@
     rotate: 0,
     filterMode: 'all',
     searchTerm: '',
-    graduationYm: initSet.graduationYm,
+    graduationDate: initSet.graduationDate,
     saveMode: initSet.saveMode,
     sessionVaultPassword: '',
     vaultInfo: null,
@@ -40,6 +40,24 @@
       return HallucinationGuard.inspectReport(rep);
     }
     return { uncertainFields: Storage.detectUncertain(rep), fieldKinds: {}, warnings: [] };
+  }
+
+  function renderGraduationControls() {
+    const dateInput = document.getElementById('graduationDate');
+    const wkSelect = document.getElementById('graduationWeekdaySelect');
+    const wkLabel = document.getElementById('graduationWeekdayLabel');
+    if (dateInput) dateInput.value = state.graduationDate;
+
+    const wkIdx = Storage.getWeekdayIndex(state.graduationDate);
+    if (wkSelect && wkIdx !== null) wkSelect.value = String(wkIdx);
+    if (wkLabel) {
+      const formatted = Storage.formatDateWithWeekday(state.graduationDate);
+      const expired = Storage.isGradExpired(state.graduationDate);
+      wkLabel.textContent = formatted
+        ? `選択中：${formatted} まで保持${expired ? '（期限超過：自動削除対象）' : ''}`
+        : '';
+      wkLabel.style.color = expired ? 'var(--danger)' : 'var(--primary)';
+    }
   }
 
   function renderHeader() {
@@ -393,6 +411,7 @@
     const confirmed = state.reports.filter((r) => r.isConfirmed).length;
     document.getElementById('exportSummary').textContent = `登録 ${total}名（確認完了 ${confirmed}名）· 数式インジェクション対策済みで出力`;
     renderSaveModePanel();
+    renderGraduationControls();
 
     const q = state.searchTerm.trim().toLowerCase();
     const list = state.reports.filter((r) => {
@@ -546,7 +565,7 @@
       const info = await res.json();
       state.vaultInfo = info;
       if (info.expiredDeleted) {
-        showToast(`卒業時期（${info.graduationYm || state.graduationYm}）を越えていたため専用フォルダのデータを自動削除しました。`);
+        showToast('卒業時期を越えていたため専用フォルダのデータを自動削除しました。');
       }
       renderAll();
     } catch {
@@ -560,7 +579,11 @@
     const res = await fetch(`${Config.API_BASE}/api/vault/save`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ graduationYm: state.graduationYm, encryptedPayload }),
+      body: JSON.stringify({
+        graduationDate: state.graduationDate,
+        graduationYm: state.graduationDate.slice(0, 7),
+        encryptedPayload,
+      }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.detail || '保存エラー');
@@ -592,12 +615,12 @@
       const records = (dec.records || []).map((r) => Storage.recalcReport(r));
       state.reports = records;
       state.selectedReportId = records[0]?.id || null;
-      if (json.data.graduationYm) {
-        state.graduationYm = json.data.graduationYm;
-        document.getElementById('graduationYm').value = state.graduationYm;
+      const savedDate = Storage.normalizeGradDate(json.data.graduationDate || json.data.graduationYm);
+      if (savedDate) {
+        state.graduationDate = savedDate;
       }
       state.sessionVaultPassword = pass;
-      Storage.saveTextReports(state.reports, state.graduationYm);
+      Storage.saveTextReports(state.reports, state.graduationDate);
       state.step = 2;
       renderAll();
       showToast(`専用フォルダから ${records.length}名分のデータを復元しました。`);
@@ -608,11 +631,11 @@
 
   let vaultSyncTimer = null;
   function persistReports() {
-    const res = Storage.saveTextReports(state.reports, state.graduationYm);
+    const res = Storage.saveTextReports(state.reports, state.graduationDate);
     if (res.expiredDeleted) {
       state.reports = [];
       state.selectedReportId = null;
-      showToast(`卒業時期（${state.graduationYm}）を経過したため保存データを自動削除しました。`);
+      showToast(`卒業時期（${Storage.formatDateWithWeekday(state.graduationDate)}）を越えたため保存データを自動削除しました。`);
     }
     if (state.saveMode === 'mode2' && state.sessionVaultPassword && state.vaultInfo) {
       if (vaultSyncTimer) clearTimeout(vaultSyncTimer);
@@ -622,13 +645,27 @@
     }
   }
 
+  async function applyGraduationDateChange(newDateStr) {
+    const norm = Storage.normalizeGradDate(newDateStr);
+    if (!norm) return;
+    state.graduationDate = norm;
+    persistReports();
+    if (Storage.isGradExpired(state.graduationDate) && state.vaultInfo && state.vaultInfo.exists) {
+      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
+      await refreshVaultInfo();
+      showToast(`卒業時期（${Storage.formatDateWithWeekday(state.graduationDate)}）を過ぎているため専用フォルダのデータも自動削除しました。`);
+    }
+    renderAll();
+  }
+
   async function loadEncryptedUploadedFile(file) {
     try {
       const text = await file.text();
       const wrapper = JSON.parse(text);
       if (!wrapper.encryptedPayload) throw new Error('Smart願書の暗号化ファイル形式ではありません。');
-      if (wrapper.graduationYm && Storage.isGradExpired(wrapper.graduationYm)) {
-        alert(`このファイルは卒業時期（${wrapper.graduationYm}）を過ぎているため読み込めません。`);
+      const fileGrad = Storage.normalizeGradDate(wrapper.graduationDate || wrapper.graduationYm);
+      if (fileGrad && Storage.isGradExpired(fileGrad)) {
+        alert(`このファイルは卒業時期（${Storage.formatDateWithWeekday(fileGrad)}）を過ぎているため読み込めません。`);
         return;
       }
       const pass = await askPassword({
@@ -642,9 +679,8 @@
       const records = (dec.records || []).map((r) => Storage.recalcReport(r));
       state.reports = records;
       state.selectedReportId = records[0]?.id || null;
-      if (wrapper.graduationYm) {
-        state.graduationYm = wrapper.graduationYm;
-        document.getElementById('graduationYm').value = state.graduationYm;
+      if (fileGrad) {
+        state.graduationDate = fileGrad;
       }
       persistReports();
       state.step = 2;
@@ -1349,7 +1385,7 @@
     });
     if (!pass) return;
     try {
-      await Exporter.exportEncryptedFile(state.reports, state.graduationYm, pass);
+      await Exporter.exportEncryptedFile(state.reports, state.graduationDate, pass);
       showToast('暗号化名簿（.sgansho）をダウンロードしました。安全なフォルダへ移動してください。');
     } catch (err) {
       alert(`保存エラー：\n${err.message}`);
@@ -1396,15 +1432,17 @@
     }
   };
 
-  document.getElementById('graduationYm').onchange = async (e) => {
-    state.graduationYm = e.target.value;
-    persistReports();
-    if (Storage.isGradExpired(state.graduationYm) && state.vaultInfo && state.vaultInfo.exists) {
-      await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
-      await refreshVaultInfo();
-      showToast(`卒業時期（${state.graduationYm}）を過ぎているため専用フォルダのデータも自動削除しました。`);
-    }
-    renderAll();
+  // 卒業時期（年月日＆曜日）の変更イベント
+  document.getElementById('graduationDate').onchange = (e) => {
+    applyGraduationDateChange(e.target.value);
+  };
+  document.getElementById('graduationWeekdaySelect').onchange = (e) => {
+    const shifted = Storage.shiftDateToWeekdayInSameWeek(state.graduationDate, e.target.value);
+    applyGraduationDateChange(shifted);
+  };
+  document.getElementById('btnGradTestYesterday').onclick = () => {
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    applyGraduationDateChange(Storage.toYmd(yesterday));
   };
 
   document.getElementById('searchInput').oninput = (e) => { state.searchTerm = e.target.value; renderStep3(); };
@@ -1428,7 +1466,7 @@
   };
   document.getElementById('btnExportJson').onclick = () => {
     if (!state.reports.length) return;
-    Exporter.exportJson(state.reports, state.graduationYm);
+    Exporter.exportJson(state.reports, state.graduationDate);
     showToast('JSONファイルをダウンロードしました。');
   };
 
@@ -1457,14 +1495,20 @@
   };
 
   // --- 初期化 ---
-  document.getElementById('graduationYm').value = state.graduationYm;
-  const loaded = Storage.loadReports(state.graduationYm);
+  renderGraduationControls();
+  const loaded = Storage.loadReports(state.graduationDate);
   state.reports = loaded.reports;
   if (state.reports.length > 0) state.selectedReportId = state.reports[0].id;
   if (loaded.expiredDeleted) {
-    showToast(`卒業時期（${state.graduationYm}）を経過していたため保存データを自動削除しました。`);
+    showToast(`卒業時期（${Storage.formatDateWithWeekday(state.graduationDate)}）を経過していたため保存データを自動削除しました。`);
   }
   renderAll();
   checkAiStatus(true);
   refreshVaultInfo();
+  // 画面を開いたまま日付が変わった場合も自動削除が動くよう1分ごとにチェック
+  setInterval(() => {
+    if (Storage.isGradExpired(state.graduationDate)) {
+      applyGraduationDateChange(state.graduationDate);
+    }
+  }, 60000);
 })();
