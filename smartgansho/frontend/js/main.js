@@ -328,7 +328,6 @@
         reasonBox.appendChild(btnDown);
       }
 
-      // 不要な学年にコピーされた理由を1クリックで消せる [×] ボタン
       const btnClearRsn = document.createElement('button');
       btnClearRsn.type = 'button'; btnClearRsn.className = 'btn'; btnClearRsn.style.padding = '3px 7px';
       btnClearRsn.title = `${label}の理由を消す`; btnClearRsn.textContent = '×';
@@ -784,17 +783,17 @@
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
     const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、JSON形式のみで出力してください。
 
-【最重要ルール（志望理由の必須記入・コピー禁止・不安申告）】
-1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 "" にせず、読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。自信がなければ uncertainFields に "remarks.recommendationReason" を入れて「不安です」と知らせてください。
+【最重要ルール】
+1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 "" にせず、読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。自信がなければ uncertainFields に "remarks.recommendationReason" を入れてください。
 2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。
-3. 【出欠理由のコピー絶対禁止！】ある1つの学年（例：2年だけ）に書かれた欠席理由（「体調不良」など）を、他の学年にコピーして1・2・3年すべてに入れないでください！理由が書かれているその学年だけに入れ、書かれていない学年の reason は必ず "" にしてください。
-4. 【評定（grades）】評定（1〜5）がある教科をすべて読み取り、grades 配列に出力してください（学年区別がない表は grade3）。
+3. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。書かれている学年の reason だけに入れ、他は "" にしてください。
+4. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！1年次を grade3 に入れたり、2年・3年を省略したりしないこと（※学年が1つだけの単年度表のときだけ grade3 に入れ、他は null）。
 5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
 6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
 
-【出力JSON形式】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}],"uncertainFields":[],"reviewAlerts":[]}
-※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科を出力してください。JSON以外は出力しないでください。`;
+【出力JSON形式（1年・2年・3年すべて埋まった調査書の例）】
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],"uncertainFields":[],"reviewAlerts":[]}
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科（最大9教科すべて）を出力してください。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
