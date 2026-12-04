@@ -39,7 +39,7 @@
     if (HallucinationGuard && typeof HallucinationGuard.inspectReport === 'function') {
       return HallucinationGuard.inspectReport(rep);
     }
-    return { uncertainFields: Storage.detectUncertain(rep), warnings: [] };
+    return { uncertainFields: Storage.detectUncertain(rep), fieldKinds: {}, warnings: [] };
   }
 
   function renderHeader() {
@@ -130,9 +130,12 @@
   }
 
   function refreshStep2Warnings(rep) {
-    const { uncertainFields, warnings } = inspectReportSafe(rep);
+    const { uncertainFields, fieldKinds, warnings } = inspectReportSafe(rep);
     const alertBox = document.getElementById('reviewAlertBox');
     const aiAlerts = [...(rep.reviewAlerts || [])];
+
+    const warnCount = warnings.filter((w) => w.kind === 'warn').length;
+    const emptyCount = warnings.filter((w) => w.kind === 'empty').length;
 
     if (warnings.length > 0 || uncertainFields.size > 0 || aiAlerts.length > 0) {
       alertBox.classList.remove('hidden');
@@ -140,13 +143,14 @@
         const suspectBadges = (w.suspects || []).map((ch) => (
           `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.2rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
         )).join('');
-        return `<li style="margin-bottom:4px;">${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
+        const prefix = w.kind === 'empty' ? '[未記入] ' : '[要注意] ';
+        return `<li style="margin-bottom:4px;"><strong>${prefix}</strong>${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
       });
       aiAlerts.forEach((a) => itemsHtml.push(`<li>${Utils.escapeHtml(a)}</li>`));
 
       alertBox.innerHTML =
-        `<strong>⚠ ハルシネーション・誤認識チェック（要確認 ${uncertainFields.size}か所 / 警告 ${warnings.length}件）</strong>` +
-        `<div style="font-size:0.8rem; margin-top:2px;">薄い黄色の項目や赤枠の文字を、左側の原本画像と見比べて確認してください。</div>` +
+        `<strong>⚠ 確認が必要な項目があります（要注意 ${warnCount}件 / 未記入 ${emptyCount}件）</strong>` +
+        `<div style="font-size:0.8rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて人の目で確認・補記してください（原本に書かれていない欄はそのままで大丈夫です）。</div>` +
         (itemsHtml.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml.join('')}</ul>` : '');
     } else {
       alertBox.classList.add('hidden');
@@ -163,7 +167,13 @@
         const sp = document.createElement('span');
         sp.className = 'warn-tag';
         const matchWarn = warnings.find((w) => w.field === key && w.suspects && w.suspects.length > 0);
-        sp.textContent = matchWarn ? `⚠ 要確認（怪しい文字: ${matchWarn.suspects.join(' ')}）` : '⚠ 要確認';
+        if (matchWarn) {
+          sp.textContent = `⚠ 要注意（怪しい文字: ${matchWarn.suspects.join(' ')}）`;
+        } else if (fieldKinds[key] === 'empty') {
+          sp.textContent = '⚠ 未記入（原本確認）';
+        } else {
+          sp.textContent = '⚠ 要注意（おかしな言葉・誤読確認）';
+        }
         lbl.appendChild(sp);
       }
     });
@@ -205,6 +215,10 @@
       vImg.classList.add('hidden');
       noImg.classList.remove('hidden');
     }
+
+    const emptyHint = '未記入（読み取れなかった場合は原本を見て入力）';
+    ['f_name', 'f_nameKana', 'f_birthDate', 'f_middleSchoolName', 'f_examNumber', 'f_club', 'f_council', 'f_reason', 'f_notes']
+      .forEach((id) => { document.getElementById(id).placeholder = emptyHint; });
 
     document.getElementById('f_name').value = rep.studentInfo.name || '';
     document.getElementById('f_nameKana').value = rep.studentInfo.nameKana || '';
@@ -308,7 +322,7 @@
         .some((s) => (s || '').toLowerCase().includes(q));
       if (!hit) return false;
       if (state.filterMode === 'confirmed') return r.isConfirmed;
-      if (state.filterMode === 'needs_check') return !r.isConfirmed && inspectReportSafe(r).uncertainFields.size > 0;
+      if (state.filterMode === 'needs_check') return !r.isConfirmed && inspectReportSafe(r).warnings.some((w) => w.kind === 'warn');
       return true;
     });
 
@@ -321,9 +335,10 @@
 
     list.forEach((r) => {
       const tr = document.createElement('tr');
-      const { uncertainFields } = inspectReportSafe(r);
+      const { warnings } = inspectReportSafe(r);
+      const hasWarn = warnings.some((w) => w.kind === 'warn');
       const status = r.isConfirmed ? '<span style="color:var(--success);font-weight:700;">✓ 確認完了</span>'
-        : (uncertainFields.size > 0 ? '<span style="color:var(--warn);font-weight:700;">⚠ 要確認</span>' : '未確認');
+        : (hasWarn ? '<span style="color:var(--warn);font-weight:700;">⚠ 要注意</span>' : '未確認');
       tr.innerHTML = `<td>${status}</td>
         <td>${Utils.escapeHtml(r.studentInfo.examNumber || '-')}</td>
         <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.75rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
@@ -686,19 +701,19 @@
 
   async function callDirectOllama(base64Url, model) {
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
-    const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から手書き文字も含め正確に読み取り、JSON形式のみで出力してください。
+    const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から読める文字だけをJSON形式で出力してください。
 
-【最重要ルール】
-1. 「志望理由」「推薦理由」欄の枠内に書かれた文章は、薄い鉛筆やマーカーが重なっていても注意深く読み取り、改行を繋げて必ず remarks.recommendationReason に入れてください。
-2. 不鮮明でどうしても読めない1文字だけは推測で似た漢字（例：来を釆にする等）に置き換えず ? にしてください。
-3. フリガナ（nameKana）は、書類にフリガナの記載がある場合のみ【必ず全角カタカナ】で出力してください。書類にフリガナ欄自体が無い・空欄の場合は推測せず "" にしてください。
-4. 【性別（gender）】絶対に氏名や顔写真から性別を推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、その根拠を genderEvidence に入れてください。記載が無ければ必ず "未記載"、genderEvidence は "" にしてください。
-5. 「無遅刻・無欠席」と書かれている場合は欠席・遅刻を 0 にしてください。
-6. 現住所・保護者氏名・提出日などの補足情報があれば remarks.comprehensiveNotes に整理して書いても構いません（志望理由欄には混ぜないこと）。
+【無理に埋めない・ハルシネーション防止ルール】
+1. 汚い手書きや薄い文字で自信がない箇所は、無理に推測して別の文字に当てないでください。読めない部分は ? と書くか空文字 "" のままにし、reviewAlerts に「〇〇欄の一部が読み取れませんでした」と素直に書いてください（あとで人の目で確認します）。
+2. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。
+3. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 "" にしてください。
+4. 【性別（gender）】絶対に氏名や写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、根拠を genderEvidence に書いてください。無ければ "未記載"、genderEvidence は "" にしてください。
+5. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。
+6. 現住所・保護者氏名・提出日などがあれば remarks.comprehensiveNotes に整理しても構いません。
 
-【出力JSON形式（remarksを先に記述）】
+【出力JSON形式】
 {"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"uncertainFields":[],"reviewAlerts":[]}
-※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある教科をすべて出力（1〜3年の区別がない願書単体表の場合は grade3 に入れる）。JSON以外は出力しないでください。`;
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある教科を出力（学年区別のない表は grade3）。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
@@ -761,7 +776,6 @@
     return String(v).trim();
   }
 
-  // フリガナのひらがな・半角カナをすべて全角カタカナへ統一変換する
   function toKatakana(v) {
     let s = toTextStr(v);
     if (!s) return '';
@@ -1204,7 +1218,7 @@
     if (highWarnings.length > 0) {
       const summary = highWarnings.slice(0, 3).map((w) => `・${w.message}`).join('\n');
       const ok = confirm(
-        `【確認】誤認識・ハルシネーションの疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
+        `【確認】おかしな日本語や誤認識の疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
       );
       if (!ok) return;
     }
