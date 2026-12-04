@@ -87,7 +87,7 @@ window.SmartGansho.HallucinationGuard = (() => {
   function inspectReport(rep) {
     const aiUncertain = new Set(rep.uncertainFields || []);
     const uncertainFields = new Set(aiUncertain);
-    const fieldKinds = {}; // 'warn' | 'uncertain' | 'empty'
+    const fieldKinds = {};
     const warnings = [];
 
     const markKind = (field, kind) => {
@@ -138,6 +138,8 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
+    // 出欠の文字検査・学年ズレ・全学年コピー誤爆チェック
+    const nonEmptyReasons = [];
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const g = rep.attendance?.[gk] || {};
       const reason = String(g.reason || '').trim();
@@ -148,6 +150,7 @@ window.SmartGansho.HallucinationGuard = (() => {
       const attField = `attendance.${gk}`;
 
       if (reason) {
+        nonEmptyReasons.push({ gk, idx, text: reason });
         const { suspects, reasons } = scanText(reason, { isSentence: true });
         if (reasons.length > 0) {
           addWarn(attField, `${idx + 1}年欠席理由`, `${idx + 1}年欠席理由：${reasons.join(' / ')}`, suspects, 'high', 'warn');
@@ -156,7 +159,7 @@ window.SmartGansho.HallucinationGuard = (() => {
           addWarn(
             attField,
             `${idx + 1}年出欠`,
-            `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（他の学年とズレていないか確認してください）`,
+            `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（不要なら [×] で消してください）`,
             [],
             'high',
             'warn',
@@ -166,7 +169,7 @@ window.SmartGansho.HallucinationGuard = (() => {
         addWarn(
           attField,
           `${idx + 1}年出欠`,
-          `${idx + 1}年次に欠席（${abs}日）がありますが、欠席理由が空欄です（他学年に理由がズレていないか確認してください）`,
+          `${idx + 1}年次に欠席（${abs}日）がありますが、欠席理由が空欄です（他学年から [↑][↓] で移動できるか確認してください）`,
           [],
           'medium',
           'warn',
@@ -175,6 +178,24 @@ window.SmartGansho.HallucinationGuard = (() => {
 
       if (abs > 120) {
         addWarn(attField, `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます（桁の誤読確認）`, [], 'high', 'warn');
+      }
+    });
+
+    // 同じ欠席理由が2つ以上の学年にコピーされている場合を警告
+    const reasonCounts = {};
+    nonEmptyReasons.forEach((x) => {
+      reasonCounts[x.text] = (reasonCounts[x.text] || 0) + 1;
+    });
+    nonEmptyReasons.forEach((x) => {
+      if (reasonCounts[x.text] >= 2) {
+        addWarn(
+          `attendance.${x.gk}`,
+          `${x.idx + 1}年欠席理由`,
+          `${x.idx + 1}年次：複数の学年にまったく同じ理由（「${x.text}」）が入っています（AIが他学年にコピーした可能性があります。不要な学年は [×] で消してください）`,
+          [],
+          'high',
+          'warn',
+        );
       }
     });
 
