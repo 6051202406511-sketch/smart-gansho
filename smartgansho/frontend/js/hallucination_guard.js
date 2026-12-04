@@ -85,14 +85,17 @@ window.SmartGansho.HallucinationGuard = (() => {
   }
 
   function inspectReport(rep) {
-    const uncertainFields = new Set(rep.uncertainFields || []);
-    const fieldKinds = {};
+    const aiUncertain = new Set(rep.uncertainFields || []);
+    const uncertainFields = new Set(aiUncertain);
+    const fieldKinds = {}; // 'warn' | 'uncertain' | 'empty'
     const warnings = [];
 
     const markKind = (field, kind) => {
       if (!field) return;
       uncertainFields.add(field);
-      if (fieldKinds[field] !== 'warn') {
+      const priority = { warn: 3, uncertain: 2, empty: 1 };
+      const cur = fieldKinds[field];
+      if (!cur || priority[kind] > priority[cur]) {
         fieldKinds[field] = kind;
       }
     };
@@ -123,12 +126,18 @@ window.SmartGansho.HallucinationGuard = (() => {
       const { suspects, reasons } = scanText(trimmed, { isSentence });
       if (reasons.length > 0) {
         addWarn(field, label, `${label}：${reasons.join(' / ')}`, suspects, 'high', 'warn');
-      } else if (uncertainFields.has(field)) {
-        markKind(field, 'warn');
+      } else if (aiUncertain.has(field)) {
+        addWarn(
+          field,
+          label,
+          `${label}：文字が薄い・崩れているためAIが「不安です（一応記入）」と報告しています`,
+          [],
+          'medium',
+          'uncertain',
+        );
       }
     });
 
-    // 出欠の文字検査・学年ズレ（0回なのに理由あり／欠席ありなのに理由空欄）検知
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const g = rep.attendance?.[gk] || {};
       const reason = String(g.reason || '').trim();
@@ -147,7 +156,7 @@ window.SmartGansho.HallucinationGuard = (() => {
           addWarn(
             attField,
             `${idx + 1}年出欠`,
-            `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（他の学年とズレていないか確認し、必要なら [↑][↓] で移動してください）`,
+            `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（他の学年とズレていないか確認してください）`,
             [],
             'high',
             'warn',
@@ -169,7 +178,6 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
-    // 性別チェック
     const gender = rep.studentInfo?.gender || '未記載';
     const rawText = rep.rawOcrText || '';
     if (!rep.genderManualVerified) {
@@ -195,7 +203,7 @@ window.SmartGansho.HallucinationGuard = (() => {
           '性別：「男・女」の丸囲み様式の可能性があります。原本の丸印と見比べてください',
           [],
           'medium',
-          'warn',
+          'uncertain',
         );
       }
     }
@@ -226,10 +234,13 @@ window.SmartGansho.HallucinationGuard = (() => {
     if (!anyGradeAtAll) {
       addWarn('grades', '成績・評定', '成績・評定：未記入（または読み取れませんでした）', [], 'medium', 'empty');
     } else {
+      if (aiUncertain.has('grades')) {
+        addWarn('grades', '成績・評定', '成績・評定：一部が薄くAIが「不安です」と報告しています（原本確認）', [], 'medium', 'uncertain');
+      }
       ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
         const vals = (rep.grades || []).map((g) => g[gk]).filter((v) => v !== null && v !== undefined);
         if (vals.length > 0 && vals.length < 9) {
-          addWarn('grades', `${idx + 1}年評定`, `${idx + 1}年次の評定に未入力（${9 - vals.length}教科）があります`, [], 'medium', 'warn');
+          addWarn('grades', `${idx + 1}年評定`, `${idx + 1}年次の評定に未入力（${9 - vals.length}教科）があります`, [], 'medium', 'uncertain');
         }
       });
 
@@ -238,4 +249,14 @@ window.SmartGansho.HallucinationGuard = (() => {
         if (nums.length >= 2) {
           const diff = Math.max(...nums) - Math.min(...nums);
           if (diff >= 3) {
-            addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数
+            addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数字の誤読確認）`, [], 'medium', 'warn');
+          }
+        }
+      });
+    }
+
+    return { uncertainFields, fieldKinds, warnings };
+  }
+
+  return { inspectReport, scanText };
+})();
