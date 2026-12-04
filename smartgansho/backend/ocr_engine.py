@@ -274,7 +274,6 @@ def parse_text_to_structured(text: str) -> dict:
     )
 
     def extract_section(label_patterns: list[str]) -> str:
-        """1行または見出しに続く複数行の文章を抽出する"""
         for idx, line in enumerate(lines):
             for pat in label_patterns:
                 m = re.match(rf"^(?:{pat})(?:[:：\s]+(.*))?$", line)
@@ -344,7 +343,6 @@ def parse_text_to_structured(text: str) -> dict:
                     att["reason"] = m_rsn.group(1).strip()
         attendance[f"grade{g}"] = att
 
-    # 1〜3年次の評定抽出
     grade_map = {sub: {"subject": sub, "grade1": None, "grade2": None, "grade3": None} for sub in SUBJECTS}
     aliases = {
         "保健体育": ["保健体育", "保体", "体育"],
@@ -503,15 +501,13 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
         "日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、"
-        "JSON形式のみで出力してください。推測・捏造・順位付け・ランク分け・合否予測は絶対に行わないでください。\n\n"
-        "【重要な読み取りルール】\n"
-        "1. 基本情報（受検番号・氏名・フリガナ・性別・生年月日・出身中学校）をすべて読み取ってください。\n"
-        "2. 出欠の記録（第1学年・第2学年・第3学年）の欠席日数・遅刻・早退・理由を1学年ずつ正確に読み取り、"
-        "attendance.grade1 / grade2 / grade3 に入れてください。\n"
-        "3. 各教科の評定は「1年次→grade1」「2年次→grade2」「3年次→grade3」に1〜5の整数をすべて漏れなく入れてください。\n"
-        "4. 部活動・実績は activities.clubActivity、生徒会・資格等は activities.studentCouncil に必ず入れてください。\n"
-        "5. 志望理由・志望動機・推薦理由は remarks.recommendationReason、総合所見・特記事項は remarks.comprehensiveNotes に文章そのままを必ず入れてください。\n"
-        "6. 黒塗りされた箇所や記載がない項目のみ空文字 \"\" にしてください（下のJSONの例文をそのままコピーしないこと）。\n\n"
+        "JSON形式のみで出力してください。\n\n"
+        "【ハルシネーション防止・絶対ルール】\n"
+        "1. 汚い手書き文字や不鮮明で確信が持てない文字は、絶対に推測で別の似た漢字（例：来を釆にする等）に置き換えず、"
+        "分からない1文字だけ ? にして出力してください。\n"
+        "2. 少しでも迷った箇所や読みにくい箇所がある項目名は、必ず uncertainFields 配列に入れてください。\n"
+        "3. 基本情報・出欠（1〜3年）・評定（1〜3年）・部活動・生徒会資格・志望理由・総合所見をすべて読み取ってください。\n"
+        "4. 黒塗り箇所や記載がない項目のみ空文字 \"\" にしてください（例文をそのままコピーしないこと）。\n\n"
         "【出力JSON形式の例】\n"
         '{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"男子","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},'
         '"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},'
@@ -519,9 +515,9 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         '"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
         '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],'
         '"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},'
-        '"remarks":{"recommendationReason":"記載されている志望理由の文章","comprehensiveNotes":"記載されている総合所見の文章"},'
-        '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」の9教科すべてについて記載のある学年を出力してください。"
+        '"remarks":{"recommendationReason":"記載されている志望理由","comprehensiveNotes":"記載されている総合所見"},'
+        '"uncertainFields":["remarks.recommendationReason"],"reviewAlerts":["手書き文字が不鮮明な箇所があります"]}\n'
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」の9教科すべてについて出力してください。"
     )
 
     def post_chat(use_think_false: bool) -> requests.Response:
