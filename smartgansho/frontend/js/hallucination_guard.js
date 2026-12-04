@@ -94,7 +94,7 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
-    // 性別ハルシネーション（名前からの勝手な推測・丸囲み見誤り）チェック
+    // 性別ハルシネーションチェック
     const gender = rep.studentInfo?.gender || '未記載';
     const rawText = rep.rawOcrText || '';
     if (!rep.genderManualVerified) {
@@ -102,7 +102,7 @@ window.SmartGansho.HallucinationGuard = (() => {
         addWarn(
           'studentInfo.gender',
           '性別',
-          '性別：記載が曖昧、または名前からの推測を防ぎ「未記載」にしました。原本の性別欄を確認してください',
+          '性別：記載が曖昧、または名前からの推測を防ぎ「未記載」にしました。原本を確認してください',
           [],
           'high',
         );
@@ -138,9 +138,9 @@ window.SmartGansho.HallucinationGuard = (() => {
 
     const kana = (rep.studentInfo?.nameKana || '').trim();
     if (!kana) {
-      addWarn('studentInfo.nameKana', 'フリガナ', 'フリガナが未入力です', [], 'medium');
-    } else if (!/^[ぁ-んァ-ヶー・\s　]+$/.test(kana)) {
-      addWarn('studentInfo.nameKana', 'フリガナ', 'フリガナにカナ・ひらがな以外の文字が混ざっています', [], 'high');
+      addWarn('studentInfo.nameKana', 'フリガナ', 'フリガナが未記載・未入力です（記載があればカタカナで入力してください）', [], 'medium');
+    } else if (/[^ァ-ヶー・\s　]/.test(kana)) {
+      addWarn('studentInfo.nameKana', 'フリガナ', 'フリガナに全角カタカナ以外の文字（ひらがな・漢字など）が混ざっています', [], 'high');
     }
 
     const birth = (rep.studentInfo?.birthDate || '').trim();
@@ -152,7 +152,7 @@ window.SmartGansho.HallucinationGuard = (() => {
 
     const school = (rep.studentInfo?.middleSchoolName || '').trim();
     if (!school) {
-      addWarn('studentInfo.middleSchoolName', '出身中学校名', '出身中学校名が未入力です', [], 'medium');
+      addWarn('studentInfo.middleSchoolName', '出身中学校名', '出身中学校名が未記載・未入力です', [], 'medium');
     } else if (!/(?:中|校|学園|義務|中等)/.test(school)) {
       addWarn('studentInfo.middleSchoolName', '出身中学校名', '学校名らしい語（中学・校など）が見当たりません', [], 'high');
     }
@@ -160,7 +160,7 @@ window.SmartGansho.HallucinationGuard = (() => {
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const vals = (rep.grades || []).map((g) => g[gk]).filter((v) => v !== null && v !== undefined);
       if (vals.length > 0 && vals.length < 9) {
-        addWarn('grades', `${idx + 1}年評定`, `${idx + 1}年次の評定に読み取り漏れ（未入力 ${9 - vals.length}教科）があります`, [], 'medium');
+        addWarn('grades', `${idx + 1}年評定`, `${idx + 1}年次の評定に未入力（${9 - vals.length}教科）があります`, [], 'medium');
       }
     });
 
@@ -169,7 +169,7 @@ window.SmartGansho.HallucinationGuard = (() => {
       if (nums.length >= 2) {
         const diff = Math.max(...nums) - Math.min(...nums);
         if (diff >= 3) {
-          addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数字の誤読がないか確認）`, [], 'medium');
+          addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数字の誤読確認）`, [], 'medium');
         }
       }
     });
