@@ -55,7 +55,8 @@ window.SmartGansho.MaskEditor = (() => {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
-        const maxSide = 1280;
+        // 手書き文字や薄い鉛筆文字が潰れないよう1600pxまで維持
+        const maxSide = 1600;
         let w = img.width, h = img.height;
         if (w > maxSide || h > maxSide) {
           if (w >= h) { h = Math.round(h * maxSide / w); w = maxSide; }
@@ -66,10 +67,19 @@ window.SmartGansho.MaskEditor = (() => {
         const ctx = cv.getContext('2d');
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, w, h);
+
+        // 薄い鉛筆を濃くし、蛍光ペン・紙のくすみを軽く飛ばして読み取りやすくする
+        if ('filter' in ctx) {
+          ctx.filter = 'contrast(1.18) brightness(1.04)';
+        }
         ctx.drawImage(img, 0, 0, w, h);
+        if ('filter' in ctx) {
+          ctx.filter = 'none';
+        }
+
         ctx.fillStyle = '#000000';
         (redactions || []).forEach((r) => ctx.fillRect(r.x * w, r.y * h, r.width * w, r.height * h));
-        resolve(cv.toDataURL('image/jpeg', 0.85));
+        resolve(cv.toDataURL('image/jpeg', 0.92));
       };
       img.onerror = () => reject(new Error('画像変換に失敗しました'));
       img.src = dataUrl;
