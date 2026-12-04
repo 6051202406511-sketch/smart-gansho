@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/style.css" />
   <script defer src="js/config.js"></script>
   <script defer src="js/storage.js"></script>
+  <script defer src="js/hallucination_guard.js"></script>
   <script defer src="js/mask_editor.js"></script>
   <script defer src="js/main.js"></script>
 </head>
@@ -205,7 +206,7 @@
           <h4 style="margin:16px 0 8px;">4. 特別活動・志望理由・所見</h4>
           <div class="field-group">
             <div class="field" data-f="activities.clubActivity"><label>部活動・実績</label><input id="f_club" /></div>
-            <div class="field"><label>生徒会・資格等</label><input id="f_council" /></div>
+            <div class="field" data-f="activities.studentCouncil"><label>生徒会・資格等</label><input id="f_council" /></div>
           </div>
           <div class="field" data-f="remarks.recommendationReason" style="margin-top:10px;">
             <label>志望理由・推薦理由</label><textarea id="f_reason" rows="2"></textarea>
@@ -213,6 +214,11 @@
           <div class="field" data-f="remarks.comprehensiveNotes" style="margin-top:10px;">
             <label>総合所見・特記事項</label><textarea id="f_notes" rows="2"></textarea>
           </div>
+
+          <details id="rawOcrDetails" style="margin-top:12px; font-size:0.82rem; color:var(--muted);">
+            <summary style="cursor:pointer; font-weight:700;">AIが読み取った原文テキストを確認する（照合用）</summary>
+            <pre id="rawOcrPre" style="white-space:pre-wrap; background:var(--card-sub); padding:10px; border-radius:6px; margin-top:6px; max-height:180px; overflow:auto; color:var(--text);"></pre>
+          </details>
 
           <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
             <button id="btnConfirmReportBottom" type="button" class="btn btn-success">原本と照合して確認完了にする</button>
