@@ -1,5 +1,5 @@
 (() => {
-  const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor } = window.SmartGansho;
+  const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor, HallucinationGuard } = window.SmartGansho;
 
   const initSet = Storage.loadInitialSettings();
   const state = {
@@ -33,6 +33,13 @@
     el.textContent = msg;
     el.classList.add('show');
     setTimeout(() => el.classList.remove('show'), 4500);
+  }
+
+  function inspectReportSafe(rep) {
+    if (HallucinationGuard && typeof HallucinationGuard.inspectReport === 'function') {
+      return HallucinationGuard.inspectReport(rep);
+    }
+    return { uncertainFields: Storage.detectUncertain(rep), warnings: [] };
   }
 
   function renderHeader() {
@@ -122,6 +129,47 @@
     document.getElementById('maskSurface').style.cursor = state.isMaskMode ? 'crosshair' : 'default';
   }
 
+  // ハルシネーション・誤認識警告と黄色ハイライトだけをリアルタイム更新
+  function refreshStep2Warnings(rep) {
+    const { uncertainFields, warnings } = inspectReportSafe(rep);
+    const alertBox = document.getElementById('reviewAlertBox');
+    const aiAlerts = [...(rep.reviewAlerts || [])];
+
+    if (warnings.length > 0 || uncertainFields.size > 0 || aiAlerts.length > 0) {
+      alertBox.classList.remove('hidden');
+      const itemsHtml = warnings.map((w) => {
+        const suspectBadges = (w.suspects || []).map((ch) => (
+          `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.2rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
+        )).join('');
+        return `<li style="margin-bottom:4px;">${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
+      });
+      aiAlerts.forEach((a) => itemsHtml.push(`<li>${Utils.escapeHtml(a)}</li>`));
+
+      alertBox.innerHTML =
+        `<strong>⚠ ハルシネーション・誤認識チェック（要確認 ${uncertainFields.size}か所 / 警告 ${warnings.length}件）</strong>` +
+        `<div style="font-size:0.8rem; margin-top:2px;">薄い黄色の項目や赤枠の文字を、左側の原本画像と見比べて確認してください。</div>` +
+        (itemsHtml.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml.join('')}</ul>` : '');
+    } else {
+      alertBox.classList.add('hidden');
+    }
+
+    document.querySelectorAll('#viewStep2 .field[data-f]').forEach((el) => {
+      const key = el.getAttribute('data-f');
+      const isW = uncertainFields.has(key);
+      el.classList.toggle('warn', isW);
+      const lbl = el.querySelector('label');
+      const oldTag = lbl.querySelector('.warn-tag');
+      if (oldTag) oldTag.remove();
+      if (isW) {
+        const sp = document.createElement('span');
+        sp.className = 'warn-tag';
+        const matchWarn = warnings.find((w) => w.field === key && w.suspects && w.suspects.length > 0);
+        sp.textContent = matchWarn ? `⚠ 要確認（怪しい文字: ${matchWarn.suspects.join(' ')}）` : '⚠ 要確認';
+        lbl.appendChild(sp);
+      }
+    });
+  }
+
   function renderStep2() {
     const empty = state.reports.length === 0;
     document.getElementById('step2Empty').classList.toggle('hidden', !empty);
@@ -141,20 +189,11 @@
 
     const rep = state.reports.find((r) => r.id === state.selectedReportId) || state.reports[0];
     state.selectedReportId = rep.id;
-    const uncertain = Storage.detectUncertain(rep);
 
     document.getElementById('verifyTitle').textContent =
       `読み取り内容の確認・修正（${rep.isConfirmed ? '確認完了' : '未確認'}）`;
 
-    const alertBox = document.getElementById('reviewAlertBox');
-    const alerts = [...(rep.reviewAlerts || [])];
-    if (uncertain.size > 0 || alerts.length > 0) {
-      alertBox.classList.remove('hidden');
-      alertBox.innerHTML = `<strong>薄い黄色の項目（要確認 ${uncertain.size}か所）を原本と見比べて確認してください</strong>` +
-        (alerts.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${alerts.map((a) => `<li>${Utils.escapeHtml(a)}</li>`).join('')}</ul>` : '');
-    } else {
-      alertBox.classList.add('hidden');
-    }
+    refreshStep2Warnings(rep);
 
     const vImg = document.getElementById('verifyImage');
     const noImg = document.getElementById('verifyNoImage');
@@ -168,20 +207,6 @@
       noImg.classList.remove('hidden');
     }
 
-    document.querySelectorAll('#viewStep2 .field[data-f]').forEach((el) => {
-      const key = el.getAttribute('data-f');
-      const isW = uncertain.has(key);
-      el.classList.toggle('warn', isW);
-      const lbl = el.querySelector('label');
-      const oldTag = lbl.querySelector('.warn-tag');
-      if (oldTag) oldTag.remove();
-      if (isW) {
-        const sp = document.createElement('span');
-        sp.className = 'warn-tag'; sp.textContent = '⚠ 要確認';
-        lbl.appendChild(sp);
-      }
-    });
-
     document.getElementById('f_name').value = rep.studentInfo.name || '';
     document.getElementById('f_nameKana').value = rep.studentInfo.nameKana || '';
     document.getElementById('f_birthDate').value = rep.studentInfo.birthDate || '';
@@ -192,6 +217,15 @@
     document.getElementById('f_council').value = rep.activities.studentCouncil || '';
     document.getElementById('f_reason').value = rep.remarks.recommendationReason || '';
     document.getElementById('f_notes').value = rep.remarks.comprehensiveNotes || '';
+
+    const rawDetails = document.getElementById('rawOcrDetails');
+    const rawPre = document.getElementById('rawOcrPre');
+    if (rep.rawOcrText) {
+      rawDetails.classList.remove('hidden');
+      rawPre.textContent = rep.rawOcrText;
+    } else {
+      rawDetails.classList.add('hidden');
+    }
 
     const attBody = document.getElementById('attendanceBody');
     attBody.innerHTML = '';
@@ -208,11 +242,12 @@
         g.absentDays = Number(ins[0].value) || 0;
         Storage.recalcReport(rep);
         document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+        refreshStep2Warnings(rep);
         persistReports();
       };
       ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; persistReports(); };
       ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; persistReports(); };
-      ins[3].oninput = () => { g.reason = ins[3].value; persistReports(); };
+      ins[3].oninput = () => { g.reason = ins[3].value; refreshStep2Warnings(rep); persistReports(); };
       attBody.appendChild(tr);
     });
     document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
@@ -232,6 +267,7 @@
           sub[k] = v === '' ? null : Math.min(5, Math.max(1, Math.round(Number(v))));
           Storage.recalcReport(rep);
           document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+          refreshStep2Warnings(rep);
           persistReports();
         };
       });
@@ -273,7 +309,7 @@
         .some((s) => (s || '').toLowerCase().includes(q));
       if (!hit) return false;
       if (state.filterMode === 'confirmed') return r.isConfirmed;
-      if (state.filterMode === 'needs_check') return !r.isConfirmed && Storage.detectUncertain(r).size > 0;
+      if (state.filterMode === 'needs_check') return !r.isConfirmed && inspectReportSafe(r).uncertainFields.size > 0;
       return true;
     });
 
@@ -286,8 +322,9 @@
 
     list.forEach((r) => {
       const tr = document.createElement('tr');
+      const { uncertainFields } = inspectReportSafe(r);
       const status = r.isConfirmed ? '<span style="color:var(--success);font-weight:700;">✓ 確認完了</span>'
-        : (Storage.detectUncertain(r).size > 0 ? '<span style="color:var(--warn);font-weight:700;">⚠ 要確認</span>' : '未確認');
+        : (uncertainFields.size > 0 ? '<span style="color:var(--warn);font-weight:700;">⚠ 要確認</span>' : '未確認');
       tr.innerHTML = `<td>${status}</td>
         <td>${Utils.escapeHtml(r.studentInfo.examNumber || '-')}</td>
         <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.75rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
@@ -314,7 +351,7 @@
     if (state.step === 3) renderStep3();
   }
 
-  // --- カメラ機能（PC Webカメラ / スマホカメラ両対応） ---
+  // --- カメラ機能 ---
   function stopCamera() {
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach((t) => t.stop());
@@ -367,7 +404,7 @@
     renderAll();
   }
 
-  // --- パスワードモーダル共通 ---
+  // --- パスワードモーダル ---
   function askPassword({ title, desc, requireConfirm }) {
     return new Promise((resolve) => {
       const modal = document.getElementById('vaultPassModal');
@@ -652,19 +689,19 @@
 
   async function callDirectOllama(base64Url, model) {
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
-    const prompt = `日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、JSON形式のみで出力してください。推測・捏造は禁止です。
+    const prompt = `日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、JSON形式のみで出力してください。
 
-【重要な読み取りルール】
-1. 基本情報（受検番号・氏名・フリガナ・性別・生年月日・出身中学校）をすべて読み取ってください。
-2. 出欠の記録（第1学年・第2学年・第3学年）に書かれている「欠席日数」「遅刻」「早退」「理由」の数値を必ず1学年ずつ正確に読み取り、attendance.grade1 / grade2 / grade3 に入れてください。
-3. 各教科の評定は「1年次（第1学年）→ grade1」「2年次（第2学年）→ grade2」「3年次（第3学年）→ grade3」に、記載されている1〜5の整数をすべて漏れなく入れてください（未記載の学年のみ null）。
-4. 部活動・実績は activities.clubActivity、生徒会・資格等は activities.studentCouncil に必ず入れてください。
-5. 志望理由・志望動機・推薦理由は remarks.recommendationReason、総合所見・特記事項は remarks.comprehensiveNotes に書かれた文章そのままを必ず入れてください。
-6. 黒塗りされた箇所や記載がない項目のみ空文字 "" にしてください（下の例文をそのままコピーしないこと）。
+【ハルシネーション防止・絶対ルール】
+1. 汚い手書き文字や不鮮明で確信が持てない文字は、絶対に推測で別の似た漢字（例：来を釆にする等）に置き換えず、分からない1文字だけ ? にして出力してください。
+2. 少しでも迷った箇所や読みにくい箇所がある項目名は、必ず uncertainFields 配列に入れてください。
+3. 出欠の記録（1〜3年）の欠席・遅刻・早退・理由を1学年ずつ入れてください。
+4. 各教科の評定は「1年次→grade1」「2年次→grade2」「3年次→grade3」にすべて入れてください。
+5. 部活動・実績（clubActivity）、生徒会・資格等（studentCouncil）、志望理由（recommendationReason）、総合所見（comprehensiveNotes）をそのまま抜いてください。
+6. 記載がない項目のみ空文字 "" にしてください（例文はコピーしないこと）。
 
 【出力JSON形式の例】
-{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"男子","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},"remarks":{"recommendationReason":"記載されている志望理由の文章","comprehensiveNotes":"記載されている総合所見の文章"},"uncertainFields":[],"reviewAlerts":[]}
-※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」の9教科すべてについて記載のある学年を出力してください。JSON以外は絶対に出力しないでください。`;
+{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"男子","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},"remarks":{"recommendationReason":"記載されている志望理由","comprehensiveNotes":"記載されている総合所見"},"uncertainFields":["remarks.recommendationReason"],"reviewAlerts":["手書き文字が不鮮明な箇所があります"]}
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」の9教科すべてについて出力してください。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
@@ -688,7 +725,9 @@
     const json = await res.json();
     const content = (json?.message?.content || '').trim() || (json?.message?.thinking || '').trim();
     if (!content) throw new Error('Ollamaから空の応答が返されました');
-    return parseJsonWithRepair(content);
+    const parsed = parseJsonWithRepair(content);
+    parsed.raw_text = content;
+    return parsed;
   }
 
   async function callBackendServer(base64Url, engineMode, model) {
@@ -701,7 +740,7 @@
     const res = await fetch(`${Config.API_BASE}/api/ocr`, { method: 'POST', body: form });
     const json = await res.json();
     if (!res.ok) throw new Error(json.detail || `サーバーエラー (${res.status})`);
-    return json.structured || json;
+    return { ...(json.structured || json), raw_text: json.raw_text || '' };
   }
 
   async function runAiOcr(base64Url) {
@@ -814,6 +853,7 @@
       id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       fileName: doc.fileName,
       imageDataUrl: imgUrl,
+      rawOcrText: String(raw?.raw_text || raw?.rawOcrText || '').trim(),
       isConfirmed: false,
       uncertainFields: Array.isArray(raw?.uncertainFields) ? raw.uncertainFields : [],
       reviewAlerts: alerts,
@@ -920,7 +960,6 @@
     e.target.value = '';
   };
 
-  // カメラボタン操作
   document.getElementById('btnOpenCamera').onclick = async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       document.getElementById('cameraFileInput').click();
@@ -1091,7 +1130,11 @@
   const bindField = (id, fn) => {
     document.getElementById(id).oninput = (e) => {
       const rep = state.reports.find((r) => r.id === state.selectedReportId);
-      if (rep) { fn(rep, e.target.value); persistReports(); }
+      if (rep) {
+        fn(rep, e.target.value);
+        refreshStep2Warnings(rep);
+        persistReports();
+      }
     };
   };
   bindField('f_name', (r, v) => { r.studentInfo.name = v; });
@@ -1116,6 +1159,18 @@
   const handleConfirmReport = () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (!rep) return;
+
+    // 誤認識疑い（severity: high）が残っていれば念押し確認する安全ガード
+    const { warnings } = inspectReportSafe(rep);
+    const highWarnings = warnings.filter((w) => w.severity === 'high');
+    if (highWarnings.length > 0) {
+      const summary = highWarnings.slice(0, 3).map((w) => `・${w.message}`).join('\n');
+      const ok = confirm(
+        `【確認】誤認識・ハルシネーションの疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
+      );
+      if (!ok) return;
+    }
+
     rep.isConfirmed = true;
     persistReports();
     const next = state.reports.find((r) => !r.isConfirmed);
