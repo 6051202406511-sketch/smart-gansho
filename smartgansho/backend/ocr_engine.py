@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Optional
 
@@ -253,6 +254,11 @@ def _to_half_digits(s: str) -> str:
     return s.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
 
 
+def _to_katakana(s: str) -> str:
+    s = unicodedata.normalize("NFKC", (s or "").strip())
+    return "".join(chr(ord(c) + 0x60) if "\u3041" <= c <= "\u3096" else c for c in s)
+
+
 def _normalize_gender_value(val: str) -> str:
     s = (val or "").strip().lower()
     if not s or re.match(r"^(?:未記載|不明|なし|空欄|-|ー|null|none)$", s):
@@ -281,7 +287,8 @@ def parse_text_to_structured(text: str) -> dict:
         return ""
 
     section_stop_re = re.compile(
-        r"^(?:受検番号|受験番号|氏名|生徒氏名|ふりがな|フリガナ|性別|生年月日|出身中学校|出身学校|"
+        r"^(?:受検番号|受験番号|氏名|生徒氏名|ふりがな|フリガナ|性別|生年月日|現住所|住所|"
+        r"出身中学校|出身学校|評定|出欠状況|出欠|保護者氏名|保護者|提出日|"
         r"第?[1-3]学年|[1-3]年評定|部活動|部活|クラブ活動|生徒会|取得資格|資格|委員会|"
         r"志望理由|志望動機|志望の動機|推薦理由|出願理由|総合所見|所見|特記事項|行動の記録)"
     )
@@ -313,13 +320,13 @@ def parse_text_to_structured(text: str) -> dict:
         name = m_kana.group(1).strip()
         if not kana:
             kana = m_kana.group(2).strip()
+    kana = _to_katakana(kana)
 
     uncertain_fields = []
     gender_raw = find_after([r"性\s*別[:：\s]*(男性|女性|男子|女子|男|女|その他|未記載)"])
     gender_evidence = f"性別: {gender_raw}" if gender_raw else ""
     gender = _normalize_gender_value(gender_raw)
 
-    # 丸囲み形式（◯男・女 など）で明記されている場合の検出
     if gender == "未記載":
         for line in lines:
             m_circle = re.search(r"[◯○◎●]\s*(男性|女性|男子|女子|男|女)", line)
@@ -342,6 +349,23 @@ def parse_text_to_structured(text: str) -> dict:
     council = extract_section([r"生徒会(?:・資格等?)?", r"取得資格", r"資格・検定", r"委員会"])
     reason = extract_section([r"志望(?:の)?理由", r"志望動機", r"推薦理由", r"出願理由"])
     notes = extract_section([r"総合(?:的な)?所見", r"特記事項", r"所見", r"指導上参考となる諸事項"])
+
+    extra_notes = []
+    address = extract_section([r"現住所", r"住所"])
+    guardian = find_after([r"(?:保護者氏名|保護者)[:：\s]+(.+)"])
+    submit_date = find_after([r"(?:提出日)[:：\s]+(.+)"])
+    if address:
+        extra_notes.append(f"現住所: {address}")
+    if guardian:
+        extra_notes.append(f"保護者: {guardian}")
+    if submit_date:
+        extra_notes.append(f"提出日: {submit_date}")
+    if extra_notes:
+        notes = (notes + " / " if notes else "") + " / ".join(extra_notes)
+
+    alerts = ["NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"]
+    if "無遅刻" in norm_text or "無欠席" in norm_text:
+        alerts.append("「無遅刻・無欠席」の記載を検出しました（出欠は0として反映しています）。")
 
     attendance = {}
     for g in (1, 2, 3):
@@ -427,7 +451,7 @@ def parse_text_to_structured(text: str) -> dict:
         "activities": {"clubActivity": club, "studentCouncil": council},
         "remarks": {"recommendationReason": reason, "comprehensiveNotes": notes},
         "uncertainFields": uncertain_fields,
-        "reviewAlerts": ["NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"],
+        "reviewAlerts": alerts,
     }
 
 
@@ -520,27 +544,28 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
 
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
-        "日本の高校入試書類（調査書・生徒報告書・入学願書）から文字を正確に読み取り、"
+        "日本の高校入試書類（入学願書・調査書・生徒報告書）から手書き文字も含め正確に読み取り、"
         "JSON形式のみで出力してください。\n\n"
-        "【ハルシネーション防止・絶対ルール】\n"
-        "1. 汚い手書き文字や不鮮明で確信が持てない文字は、絶対に推測で別の似た漢字（例：来を釆にする等）に置き換えず、"
-        "分からない1文字だけ ? にして出力してください。\n"
-        "2. 【性別（gender）の厳守】絶対に氏名やフリガナから性別を推測しないでください！"
-        "書類内に「男性」「女性」「男子」「女子」「男」「女」「その他」や丸印が明確に記載されている場合のみ設定し、"
-        "その根拠文字を genderEvidence に書いてください。性別欄が無い・空欄・判別不能の場合は必ず gender を \"未記載\"、genderEvidence を \"\" にしてください。\n"
-        "3. 少しでも迷った箇所や読みにくい箇所がある項目名は、必ず uncertainFields 配列に入れてください。\n"
-        "4. 基本情報・出欠（1〜3年）・評定（1〜3年）・部活動・生徒会資格・志望理由・総合所見をすべて読み取ってください。\n"
-        "5. 黒塗り箇所や記載がない項目のみ空文字 \"\" にしてください（例文をそのままコピーしないこと）。\n\n"
-        "【出力JSON形式の例】\n"
-        '{"studentInfo":{"examNumber":"1001","name":"山田太郎","nameKana":"ヤマダタロウ","gender":"未記載","genderEvidence":"","birthDate":"2011年5月1日","middleSchoolName":"第一中学校"},'
-        '"attendance":{"grade1":{"absentDays":0,"lateCount":1,"earlyLeaveCount":0,"reason":""},'
-        '"grade2":{"absentDays":2,"lateCount":0,"earlyLeaveCount":0,"reason":"体調不良"},'
-        '"grade3":{"absentDays":1,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
-        '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4}],'
-        '"activities":{"clubActivity":"サッカー部","studentCouncil":"生徒会書記・英検3級"},'
-        '"remarks":{"recommendationReason":"記載されている志望理由","comprehensiveNotes":"記載されている総合所見"},'
+        "【最重要ルール】\n"
+        "1. 「志望理由」「推薦理由」欄の枠内に書かれた文章は、薄い鉛筆やマーカーが重なっていても注意深く読み取り、"
+        "改行を繋げて必ず remarks.recommendationReason に入れてください。\n"
+        "2. 不鮮明でどうしても読めない1文字だけは推測で似た漢字（例：来を釆にする等）に置き換えず ? にしてください。\n"
+        "3. フリガナ（nameKana）は、書類にフリガナの記載がある場合のみ【必ず全角カタカナ】で出力してください。"
+        "書類にフリガナ欄自体が無い・空欄の場合は推測せず \"\" にしてください。\n"
+        "4. 【性別（gender）】絶対に氏名や顔写真から性別を推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、"
+        "その根拠を genderEvidence に入れてください。記載が無ければ必ず \"未記載\"、genderEvidence は \"\" にしてください。\n"
+        "5. 「無遅刻・無欠席」と書かれている場合は欠席・遅刻を 0 にしてください。\n"
+        "6. 現住所・保護者氏名・提出日などの補足情報があれば remarks.comprehensiveNotes に整理して書いても構いません（志望理由欄には混ぜないこと）。\n\n"
+        "【出力JSON形式（remarksを先に記述）】\n"
+        '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
+        '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
+        '"activities":{"clubActivity":"","studentCouncil":""},'
+        '"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
+        '"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
+        '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
+        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」の9教科すべてについて出力してください。"
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある教科をすべて出力（1〜3年の区別がない願書単体表の場合は grade3 に入れる）。"
     )
 
     def post_chat(use_think_false: bool) -> requests.Response:
@@ -583,9 +608,12 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     except Exception:
         structured = parse_text_to_structured(content)
 
-    # サーバー側でも根拠のない性別推測をブロック
+    # サーバー側でもフリガナのカタカナ統一と、根拠のない性別推測ブロックを実行
     s_info = structured.get("studentInfo")
     if isinstance(s_info, dict):
+        if "nameKana" in s_info:
+            s_info["nameKana"] = _to_katakana(str(s_info.get("nameKana", "")))
+
         g_val = _normalize_gender_value(str(s_info.get("gender", "")))
         g_ev = str(s_info.get("genderEvidence", "")).strip()
         if g_val != "未記載":
