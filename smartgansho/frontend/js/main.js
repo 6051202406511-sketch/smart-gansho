@@ -135,6 +135,7 @@
     const aiAlerts = [...(rep.reviewAlerts || [])];
 
     const warnCount = warnings.filter((w) => w.kind === 'warn').length;
+    const uncertainCount = warnings.filter((w) => w.kind === 'uncertain').length;
     const emptyCount = warnings.filter((w) => w.kind === 'empty').length;
 
     if (warnings.length > 0 || uncertainFields.size > 0 || aiAlerts.length > 0) {
@@ -143,14 +144,14 @@
         const suspectBadges = (w.suspects || []).map((ch) => (
           `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.2rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
         )).join('');
-        const prefix = w.kind === 'empty' ? '[未記入] ' : '[要注意] ';
+        const prefix = w.kind === 'empty' ? '[未記入] ' : (w.kind === 'uncertain' ? '[不安です] ' : '[要注意] ');
         return `<li style="margin-bottom:4px;"><strong>${prefix}</strong>${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
       });
       aiAlerts.forEach((a) => itemsHtml.push(`<li>${Utils.escapeHtml(a)}</li>`));
 
       alertBox.innerHTML =
-        `<strong>⚠ 確認が必要な項目があります（要注意 ${warnCount}件 / 未記入 ${emptyCount}件）</strong>` +
-        `<div style="font-size:0.8rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて人の目で確認・補記してください（原本に書かれていない欄はそのままで大丈夫です）。</div>` +
+        `<strong>⚠ 確認が必要な項目があります（要注意 ${warnCount}件 / 不安 ${uncertainCount}件 / 未記入 ${emptyCount}件）</strong>` +
+        `<div style="font-size:0.8rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて確認してください（AIが自信がない箇所は一応記入した上で「不安です」と表示しています）。</div>` +
         (itemsHtml.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml.join('')}</ul>` : '');
     } else {
       alertBox.classList.add('hidden');
@@ -171,6 +172,8 @@
           sp.textContent = `⚠ 要注意（怪しい文字: ${matchWarn.suspects.join(' ')}）`;
         } else if (fieldKinds[key] === 'empty') {
           sp.textContent = '⚠ 未記入（原本確認）';
+        } else if (fieldKinds[key] === 'uncertain') {
+          sp.textContent = '⚠ 不安です（原本確認）';
         } else {
           sp.textContent = '⚠ 要注意（おかしな言葉・誤読確認）';
         }
@@ -178,7 +181,6 @@
       }
     });
 
-    // 出欠テーブル各行（1〜3年）の黄色警告表示を更新
     document.querySelectorAll('#attendanceBody tr[data-att-grade]').forEach((tr) => {
       const gk = tr.getAttribute('data-att-grade');
       const isAttWarn = uncertainFields.has(`attendance.${gk}`) || uncertainFields.has('attendance');
@@ -189,6 +191,27 @@
         rsnInput.style.borderColor = isAttWarn ? 'var(--warn-border)' : '';
       }
     });
+
+    // 評定テーブルの黄色警告表示を更新
+    const grBody = document.getElementById('gradesBody');
+    const grWrap = grBody && grBody.closest('div');
+    const isGradeWarn = uncertainFields.has('grades');
+    if (grWrap) {
+      grWrap.style.border = isGradeWarn ? '2px solid var(--warn-border)' : '';
+      grWrap.style.background = isGradeWarn ? 'var(--warn-bg)' : '';
+      grWrap.style.borderRadius = isGradeWarn ? '8px' : '';
+      grWrap.style.padding = isGradeWarn ? '4px' : '';
+    }
+    const grBadge = document.getElementById('gradeTotalBadge');
+    if (grBadge) {
+      const baseText = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
+      if (isGradeWarn) {
+        const gLabel = fieldKinds.grades === 'empty' ? '⚠ 未記入' : '⚠ 不安・抜けあり';
+        grBadge.innerHTML = `${Utils.escapeHtml(baseText)} <span class="warn-tag">${gLabel}</span>`;
+      } else {
+        grBadge.textContent = baseText;
+      }
+    }
   }
 
   function renderStep2() {
@@ -274,15 +297,11 @@
       ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; refreshStep2Warnings(rep); persistReports(); };
       ins[3].oninput = () => { g.reason = ins[3].value; refreshStep2Warnings(rep); persistReports(); };
 
-      // 学年ズレをワンクリックで入れ替える [↑][↓] ボタン
       const reasonBox = ins[3].parentElement;
       if (idx > 0) {
         const btnUp = document.createElement('button');
-        btnUp.type = 'button';
-        btnUp.className = 'btn';
-        btnUp.style.padding = '3px 7px';
-        btnUp.title = `${idx}年次の理由と入れ替え`;
-        btnUp.textContent = '↑';
+        btnUp.type = 'button'; btnUp.className = 'btn'; btnUp.style.padding = '3px 7px';
+        btnUp.title = `${idx}年次の理由と入れ替え`; btnUp.textContent = '↑';
         btnUp.onclick = () => {
           const prevKey = gradeKeys[idx - 1];
           const tmp = rep.attendance[prevKey].reason;
@@ -296,11 +315,8 @@
       }
       if (idx < 2) {
         const btnDown = document.createElement('button');
-        btnDown.type = 'button';
-        btnDown.className = 'btn';
-        btnDown.style.padding = '3px 7px';
-        btnDown.title = `${idx + 2}年次の理由と入れ替え`;
-        btnDown.textContent = '↓';
+        btnDown.type = 'button'; btnDown.className = 'btn'; btnDown.style.padding = '3px 7px';
+        btnDown.title = `${idx + 2}年次の理由と入れ替え`; btnDown.textContent = '↓';
         btnDown.onclick = () => {
           const nextKey = gradeKeys[idx + 1];
           const tmp = rep.attendance[nextKey].reason;
@@ -331,14 +347,12 @@
           const v = ins[idx].value;
           sub[k] = v === '' ? null : Math.min(5, Math.max(1, Math.round(Number(v))));
           Storage.recalcReport(rep);
-          document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
           refreshStep2Warnings(rep);
           persistReports();
         };
       });
       grBody.appendChild(tr);
     });
-    document.getElementById('gradeTotalBadge').textContent = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
 
     refreshStep2Warnings(rep);
   }
@@ -376,7 +390,7 @@
         .some((s) => (s || '').toLowerCase().includes(q));
       if (!hit) return false;
       if (state.filterMode === 'confirmed') return r.isConfirmed;
-      if (state.filterMode === 'needs_check') return !r.isConfirmed && inspectReportSafe(r).warnings.some((w) => w.kind === 'warn');
+      if (state.filterMode === 'needs_check') return !r.isConfirmed && inspectReportSafe(r).warnings.some((w) => w.kind !== 'empty');
       return true;
     });
 
@@ -391,8 +405,10 @@
       const tr = document.createElement('tr');
       const { warnings } = inspectReportSafe(r);
       const hasWarn = warnings.some((w) => w.kind === 'warn');
+      const hasUncertain = warnings.some((w) => w.kind === 'uncertain');
       const status = r.isConfirmed ? '<span style="color:var(--success);font-weight:700;">✓ 確認完了</span>'
-        : (hasWarn ? '<span style="color:var(--warn);font-weight:700;">⚠ 要注意</span>' : '未確認');
+        : (hasWarn ? '<span style="color:var(--warn);font-weight:700;">⚠ 要注意</span>'
+          : (hasUncertain ? '<span style="color:var(--warn);font-weight:700;">⚠ 不安あり</span>' : '未確認'));
       tr.innerHTML = `<td>${status}</td>
         <td>${Utils.escapeHtml(r.studentInfo.examNumber || '-')}</td>
         <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.75rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
@@ -755,24 +771,23 @@
 
   async function callDirectOllama(base64Url, model) {
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
-    const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から読める文字だけをJSON形式で出力してください。
+    const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、JSON形式のみで出力してください。
 
-【無理に埋めない・ズレ防止ルール】
-1. 汚い手書きや薄い文字で自信がない箇所は無理に推測せず、読めない部分は ? と書くか空文字 "" のままにし、reviewAlerts に報告してください。
-2. 【出欠（attendance）の学年ズレ厳禁】1年次・2年次・3年次の表で、1年次の欄が空欄のときに2年次や3年次の欠席理由を左に詰めて1年次に入れないでください！必ず「第1学年 / 第2学年 / 第3学年」の行・列の対応を守り、空欄の学年の reason は "" にしてください（欠席0日の学年に他学年の理由を入れないこと）。
-3. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。
-4. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 "" にしてください。
-5. 【性別（gender）】絶対に氏名や写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、根拠を genderEvidence に書いてください。無ければ "未記載"、genderEvidence は "" にしてください。
-6. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。
+【読み取りと「不安です」申告ルール】
+1. 薄い文字や汚い手書きで読みにくい場合も、空白にするのではなく読める範囲で一番近い文字を「一応」記入してください。その代わり、少しでも自信がない・読めたか不安な項目名は必ず uncertainFields 配列に入れ、reviewAlerts に「〇〇の文字が薄くて不安です」と書いてください（全く判別できない文字だけ ? にしてください）。
+2. 【出欠（attendance）の学年ズレ厳禁】1年次が空欄のときに2・3年次の欠席理由を左に詰めて1年次に入れないでください！欠席0日の学年に他学年の理由を入れないこと。
+3. 【評定（grades）】書類に評定（1〜5の数字）がある教科をすべて読み取り、grades 配列に必ず出力してください。1〜3年の区別がない表の場合は grade3 に数字を入れてください。
+4. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】で出力し、無ければ "" にしてください。
+5. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
 
 【出力JSON形式】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"uncertainFields":[],"reviewAlerts":[]}
-※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある教科を出力（学年区別のない表は grade3）。JSON以外は出力しないでください。`;
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}],"uncertainFields":[],"reviewAlerts":[]}
+※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科を出力してください。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
         model, stream: false, keep_alive: '30m',
-        options: { temperature: 0.0, num_ctx: 4096, num_predict: 2048 },
+        options: { temperature: 0.0, num_ctx: 4096, num_predict: 3072 },
         messages: [{ role: 'user', content: prompt, images: [cleanB64] }],
       };
       if (useThinkFalse) body.think = false;
@@ -876,7 +891,7 @@
 
     if (Array.isArray(gradesRaw)) {
       return gradesRaw.find((g) => {
-        const s = String(g?.subject ?? g?.['教科'] ?? '');
+        const s = String(g?.subject ?? g?.['教科'] ?? g?.['科目'] ?? g?.name ?? '');
         return candidates.some((c) => s === c || s.includes(c));
       }) || null;
     }
@@ -899,25 +914,36 @@
 
   function normalizeReport(raw, doc, imgUrl, fallbackMsg) {
     const info = raw?.studentInfo || raw?.基本情報 || {};
-    const attSource = raw?.attendance || raw?.出欠 || raw?.出欠の記録;
+    const attSource = raw?.attendance || raw?.出欠 || raw?.出欠状況 || raw?.出欠の記録;
     const gradesSource = raw?.grades || raw?.評定 || raw?.各教科の学習の記録;
     const act = raw?.activities || raw?.特別活動 || {};
     const rem = raw?.remarks || raw?.所見 || {};
 
+    const toG = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      const half = String(v).replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      const m = half.match(/[1-5]/);
+      return m ? Number(m[0]) : null;
+    };
+
     const grades = Config.SUBJECTS.map((sub) => {
       const f = findGradeEntry(gradesSource, sub);
-      const toG = (v) => {
-        if (v === null || v === undefined || v === '') return null;
-        const half = String(v).replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-        const m = half.match(/[1-5]/);
-        return m ? Number(m[0]) : null;
-      };
-      return {
-        subject: sub,
-        grade1: toG(f?.grade1 ?? f?.year1 ?? f?.['1年'] ?? f?.['第1学年'] ?? f?.['1']),
-        grade2: toG(f?.grade2 ?? f?.year2 ?? f?.['2年'] ?? f?.['第2学年'] ?? f?.['2']),
-        grade3: toG(f?.grade3 ?? f?.year3 ?? f?.['3年'] ?? f?.['第3学年'] ?? f?.['3']),
-      };
+      if (f === null || f === undefined) {
+        return { subject: sub, grade1: null, grade2: null, grade3: null };
+      }
+      // {"国語": 4} のように数値・文字列が直接入っていた場合は grade3 に反映
+      if (typeof f === 'number' || typeof f === 'string') {
+        return { subject: sub, grade1: null, grade2: null, grade3: toG(f) };
+      }
+      // {"国語": [3, 4, 5]} の配列形式にも対応
+      if (Array.isArray(f)) {
+        return { subject: sub, grade1: toG(f[0]), grade2: toG(f[1]), grade3: toG(f[2] ?? f[0]) };
+      }
+      const g1 = toG(f.grade1 ?? f.year1 ?? f['1年'] ?? f['第1学年'] ?? f['1']);
+      const g2 = toG(f.grade2 ?? f.year2 ?? f['2年'] ?? f['第2学年'] ?? f['2']);
+      const single = f.grade ?? f.score ?? f.value ?? f.rating ?? f['評定'];
+      const g3 = toG(f.grade3 ?? f.year3 ?? f['3年'] ?? f['第3学年'] ?? f['3'] ?? single);
+      return { subject: sub, grade1: g1, grade2: g2, grade3: g3 };
     });
 
     const alerts = Array.isArray(raw?.reviewAlerts) ? [...raw.reviewAlerts] : [];
@@ -1218,18 +1244,21 @@
     showToast(`${added.length}件の書類を読み取りました。原本と見比べて確認してください。`);
   };
 
-  const bindField = (id, fn) => {
+  const bindField = (id, fn, fieldKey) => {
     document.getElementById(id).oninput = (e) => {
       const rep = state.reports.find((r) => r.id === state.selectedReportId);
       if (rep) {
         fn(rep, e.target.value);
+        if (fieldKey) {
+          rep.uncertainFields = (rep.uncertainFields || []).filter((x) => x !== fieldKey);
+        }
         refreshStep2Warnings(rep);
         persistReports();
       }
     };
   };
-  bindField('f_name', (r, v) => { r.studentInfo.name = v; });
-  bindField('f_nameKana', (r, v) => { r.studentInfo.nameKana = v; });
+  bindField('f_name', (r, v) => { r.studentInfo.name = v; }, 'studentInfo.name');
+  bindField('f_nameKana', (r, v) => { r.studentInfo.nameKana = v; }, 'studentInfo.nameKana');
   document.getElementById('f_nameKana').onblur = (e) => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (rep) {
@@ -1240,9 +1269,9 @@
       persistReports();
     }
   };
-  bindField('f_birthDate', (r, v) => { r.studentInfo.birthDate = v; });
-  bindField('f_middleSchoolName', (r, v) => { r.studentInfo.middleSchoolName = v; });
-  bindField('f_examNumber', (r, v) => { r.studentInfo.examNumber = v; });
+  bindField('f_birthDate', (r, v) => { r.studentInfo.birthDate = v; }, 'studentInfo.birthDate');
+  bindField('f_middleSchoolName', (r, v) => { r.studentInfo.middleSchoolName = v; }, 'studentInfo.middleSchoolName');
+  bindField('f_examNumber', (r, v) => { r.studentInfo.examNumber = v; }, 'studentInfo.examNumber');
   document.getElementById('f_gender').onchange = (e) => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (rep) {
@@ -1253,10 +1282,10 @@
       persistReports();
     }
   };
-  bindField('f_club', (r, v) => { r.activities.clubActivity = v; });
-  bindField('f_council', (r, v) => { r.activities.studentCouncil = v; });
-  bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; });
-  bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; });
+  bindField('f_club', (r, v) => { r.activities.clubActivity = v; }, 'activities.clubActivity');
+  bindField('f_council', (r, v) => { r.activities.studentCouncil = v; }, 'activities.studentCouncil');
+  bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; }, 'remarks.recommendationReason');
+  bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; }, 'remarks.comprehensiveNotes');
 
   document.getElementById('btnZoomIn').onclick = () => { state.zoom = Math.min(2.5, state.zoom + 0.25); renderStep2(); };
   document.getElementById('btnZoomOut').onclick = () => { state.zoom = Math.max(0.5, state.zoom - 0.25); renderStep2(); };
