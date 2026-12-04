@@ -367,24 +367,41 @@ def parse_text_to_structured(text: str) -> dict:
     if "無遅刻" in norm_text or "無欠席" in norm_text:
         alerts.append("「無遅刻・無欠席」の記載を検出しました（出欠は0として反映しています）。")
 
-    attendance = {}
-    for g in (1, 2, 3):
-        att = {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""}
-        for line in lines:
-            if re.search(rf"(?:第\s*{g}\s*学年|{g}\s*年)", line):
-                m_abs = re.search(r"欠席(?:日数)?[:：\s]*(\d+)", line)
-                m_late = re.search(r"遅刻[:：\s]*(\d+)", line)
-                m_early = re.search(r"早退[:：\s]*(\d+)", line)
-                m_rsn = re.search(r"(?:主な理由|理由)[:：\s]+(.+)", line)
-                if m_abs:
-                    att["absentDays"] = int(m_abs.group(1))
-                if m_late:
-                    att["lateCount"] = int(m_late.group(1))
-                if m_early:
-                    att["earlyLeaveCount"] = int(m_early.group(1))
-                if m_rsn:
-                    att["reason"] = m_rsn.group(1).strip()
-        attendance[f"grade{g}"] = att
+    # 出欠抽出（評定行や元号と混同しないように出欠の行・直後の単独理由行を見る）
+    attendance = {
+        "grade1": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
+        "grade2": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
+        "grade3": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
+    }
+    current_att_grade = None
+    for line in lines:
+        if re.search(r"(?:評定|令和|平成|昭和|年生まれ)", line):
+            current_att_grade = None
+            continue
+
+        m_grade_line = re.search(r"(?:^|[\s　])(?:第\s*([1-3])\s*学年|([1-3])\s*年(?:次|生)?)(?:[:：\s　]|$)", line)
+        if m_grade_line and re.search(r"(?:欠席|遅刻|早退|出欠|理由)", line):
+            g_num = m_grade_line.group(1) or m_grade_line.group(2)
+            current_att_grade = f"grade{g_num}"
+        elif m_grade_line and re.match(r"^(?:第\s*[1-3]\s*学年|[1-3]\s*年(?:次|生)?)\s*$", line):
+            g_num = m_grade_line.group(1) or m_grade_line.group(2)
+            current_att_grade = f"grade{g_num}"
+            continue
+
+        if current_att_grade:
+            att = attendance[current_att_grade]
+            m_abs = re.search(r"欠席(?:日数)?[:：\s]*(\d+)", line)
+            m_late = re.search(r"遅刻[:：\s]*(\d+)", line)
+            m_early = re.search(r"早退[:：\s]*(\d+)", line)
+            m_rsn = re.search(r"(?:主な理由|欠席理由|理由)[:：\s]+(.+)", line)
+            if m_abs:
+                att["absentDays"] = int(m_abs.group(1))
+            if m_late:
+                att["lateCount"] = int(m_late.group(1))
+            if m_early:
+                att["earlyLeaveCount"] = int(m_early.group(1))
+            if m_rsn:
+                att["reason"] = m_rsn.group(1).strip()
 
     grade_map = {sub: {"subject": sub, "grade1": None, "grade2": None, "grade3": None} for sub in SUBJECTS}
     aliases = {
@@ -545,15 +562,17 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
         "日本の高校入試書類（入学願書・調査書・生徒報告書）から読める文字だけをJSON形式で出力してください。\n\n"
-        "【無理に埋めない・ハルシネーション防止ルール】\n"
-        "1. 汚い手書きや薄い文字で自信がない箇所は、無理に推測して別の文字に当てないでください。"
-        "読めない部分は ? と書くか空文字 \"\" のままにし、reviewAlerts に「〇〇欄の一部が読み取れませんでした」と素直に書いてください（あとで人の目で確認します）。\n"
-        "2. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。\n"
-        "3. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 \"\" にしてください。\n"
-        "4. 【性別（gender）】絶対に氏名や顔写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、"
+        "【無理に埋めない・ズレ防止ルール】\n"
+        "1. 汚い手書きや薄い文字で自信がない箇所は無理に推測せず、読めない部分は ? と書くか空文字 \"\" のままにし、"
+        "reviewAlerts に報告してください。\n"
+        "2. 【出欠（attendance）の学年ズレ厳禁】1年次・2年次・3年次の表で、1年次の欄が空欄のときに2年次や3年次の欠席理由を"
+        "左に詰めて1年次に入れないでください！必ず「第1学年 / 第2学年 / 第3学年」の行・列の対応を守り、"
+        "空欄の学年の reason は \"\" にしてください（欠席0日の学年に他学年の理由を入れないこと）。\n"
+        "3. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。\n"
+        "4. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 \"\" にしてください。\n"
+        "5. 【性別（gender）】絶対に氏名や写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、"
         "根拠を genderEvidence に書いてください。無ければ \"未記載\"、genderEvidence は \"\" にしてください。\n"
-        "5. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。\n"
-        "6. 現住所・保護者氏名・提出日などがあれば remarks.comprehensiveNotes に整理しても構いません。\n\n"
+        "6. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。\n\n"
         "【出力JSON形式】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
