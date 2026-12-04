@@ -367,7 +367,6 @@ def parse_text_to_structured(text: str) -> dict:
     if "無遅刻" in norm_text or "無欠席" in norm_text:
         alerts.append("「無遅刻・無欠席」の記載を検出しました（出欠は0として反映しています）。")
 
-    # 出欠抽出（評定行や元号と混同しないように出欠の行・直後の単独理由行を見る）
     attendance = {
         "grade1": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
         "grade2": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
@@ -406,7 +405,7 @@ def parse_text_to_structured(text: str) -> dict:
     grade_map = {sub: {"subject": sub, "grade1": None, "grade2": None, "grade3": None} for sub in SUBJECTS}
     aliases = {
         "保健体育": ["保健体育", "保体", "体育"],
-        "技術・家庭": ["技術・家庭", "技家", "技術家庭"],
+        "技術・家庭": ["技術・家庭", "技家", "技術家庭", "技術"],
         "外国語(英語)": ["外国語(英語)", "外国語", "英語"],
     }
 
@@ -414,6 +413,16 @@ def parse_text_to_structured(text: str) -> dict:
         names = aliases.get(sub, [sub])
         return "(?:" + "|".join(re.escape(n) for n in names) + ")"
 
+    def match_subject_name(token: str) -> Optional[str]:
+        t = token.strip()
+        for sub in SUBJECTS:
+            for nm in aliases.get(sub, [sub]):
+                if nm in t or t in nm:
+                    if len(t) >= 2:
+                        return sub
+        return None
+
+    # パターン1：横並びの表（例: "国語 3 4 5"）
     for line in lines:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
@@ -423,6 +432,7 @@ def parse_text_to_structured(text: str) -> dict:
                 grade_map[sub]["grade2"] = int(m3.group(2))
                 grade_map[sub]["grade3"] = int(m3.group(3))
 
+    # パターン2：学年別セクション（例: "1年評定: 国語3 ..."）
     current_grade = None
     for line in lines:
         if re.search(r"(?:1\s*年(?:次|生)?\s*評定|第\s*1\s*学年.*評定|1\s*年評定)", line):
@@ -440,10 +450,24 @@ def parse_text_to_structured(text: str) -> dict:
                     if m_single:
                         grade_map[sub][current_grade] = int(m_single.group(1))
 
-    has_any_grade = any(
-        any(v[g] is not None for g in ("grade1", "grade2", "grade3"))
-        for v in grade_map.values()
-    )
+    # パターン3：入学願書などの「上の行に教科名が並び、次の行に数字が並ぶ」横列対応
+    has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
+    if not has_any_grade:
+        for idx, line in enumerate(lines[:-1]):
+            tokens = re.split(r"[\s　|｜]+", line)
+            matched_subs = [match_subject_name(tok) for tok in tokens]
+            matched_subs = [s for s in matched_subs if s]
+            if len(matched_subs) >= 3:
+                num_line = lines[idx + 1]
+                nums = re.findall(r"\b([1-5])\b", num_line)
+                if len(nums) >= 3:
+                    for sub, val in zip(matched_subs, nums):
+                        if grade_map[sub]["grade3"] is None:
+                            grade_map[sub]["grade3"] = int(val)
+                    break
+
+    # パターン4：単一数値の通常フォールバック
+    has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
@@ -518,6 +542,7 @@ def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
 
 
 def _parse_json_with_repair(raw_text: str) -> dict:
+    """途中で切れたりカンマが抜けたJSONを修復して確実にパースする"""
     cleaned = raw_text.strip()
     m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
     if m:
@@ -528,14 +553,65 @@ def _parse_json_with_repair(raw_text: str) -> dict:
     except Exception:
         pass
 
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start >= 0 and end > start:
-        candidate = cleaned[start : end + 1]
-        candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-        return json.loads(candidate)
+    idx = cleaned.find("{")
+    if idx < 0:
+        raise ValueError("JSON形式が見つかりませんでした")
 
-    raise ValueError("JSON形式を解釈できませんでした")
+    t = cleaned[idx:]
+    # 末尾に余分な文章がある場合は最後の } まで切る
+    last = t.rfind("}")
+    if last > 0:
+        tail = t[last + 1 :].strip()
+        if tail and not tail.startswith(("}", "]")):
+            t = t[: last + 1]
+
+    # 改行間の抜けカンマ補完
+    lines = t.splitlines()
+    for i in range(len(lines) - 1):
+        c = lines[i].rstrip()
+        n = lines[i + 1].lstrip()
+        if c and n and re.search(r'("|true|false|null|\d|\}|\])$', c) and re.match(r'^("|{|\[)', n) and not c.endswith(","):
+            lines[i] = c + ","
+    t = "\n".join(lines)
+    t = re.sub(r"\}\s*\{", "},{", t)
+    t = re.sub(r"\]\s*\[", "],[", t)
+    t = re.sub(r",\s*([}\]])", r"\1", t)
+
+    try:
+        return json.loads(t)
+    except Exception:
+        pass
+
+    # 途中で切れたJSONの閉じ括弧を補完する
+    rep = re.sub(r",\s*$", "", t)
+    stack = []
+    in_str = False
+    esc = False
+    for ch in rep:
+        if esc:
+            esc = False
+            continue
+        if ch == "\\":
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if not in_str:
+            if ch == "{":
+                stack.append("}")
+            elif ch == "[":
+                stack.append("]")
+            elif ch in ("}", "]") and stack:
+                stack.pop()
+
+    if in_str:
+        rep += '"'
+    rep = re.sub(r",\s*$", "", rep)
+    while stack:
+        rep += stack.pop()
+    rep = re.sub(r",\s*([}\]])", r"\1", rep)
+    return json.loads(rep)
 
 
 def run_ollama(image_bytes: bytes, model: str) -> dict:
@@ -561,18 +637,18 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
 
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     prompt = (
-        "日本の高校入試書類（入学願書・調査書・生徒報告書）から読める文字だけをJSON形式で出力してください。\n\n"
-        "【無理に埋めない・ズレ防止ルール】\n"
-        "1. 汚い手書きや薄い文字で自信がない箇所は無理に推測せず、読めない部分は ? と書くか空文字 \"\" のままにし、"
-        "reviewAlerts に報告してください。\n"
-        "2. 【出欠（attendance）の学年ズレ厳禁】1年次・2年次・3年次の表で、1年次の欄が空欄のときに2年次や3年次の欠席理由を"
-        "左に詰めて1年次に入れないでください！必ず「第1学年 / 第2学年 / 第3学年」の行・列の対応を守り、"
-        "空欄の学年の reason は \"\" にしてください（欠席0日の学年に他学年の理由を入れないこと）。\n"
-        "3. 「志望理由」「推薦理由」欄の読める部分は remarks.recommendationReason に入れてください。\n"
-        "4. フリガナ（nameKana）は、書類にフリガナ欄の記載がある場合のみ【全角カタカナ】で出力し、無ければ空文字 \"\" にしてください。\n"
-        "5. 【性別（gender）】絶対に氏名や写真から推測しないでください！書類内に性別表記や丸印がある場合のみ設定し、"
-        "根拠を genderEvidence に書いてください。無ければ \"未記載\"、genderEvidence は \"\" にしてください。\n"
-        "6. 「無遅刻・無欠席」と書かれていれば欠席・遅刻は 0 にしてください。\n\n"
+        "日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、"
+        "JSON形式のみで出力してください。\n\n"
+        "【読み取りと「不安です」申告ルール】\n"
+        "1. 薄い文字や汚い手書きで読みにくい場合も、空白にするのではなく読める範囲で一番近い文字を「一応」記入してください。"
+        "その代わり、少しでも自信がない・読めたか不安な項目名は必ず uncertainFields 配列に入れ、"
+        "reviewAlerts に「〇〇の文字が薄くて不安です」と書いてください（全く判別できない文字だけ ? にしてください）。\n"
+        "2. 【出欠（attendance）の学年ズレ厳禁】1年次が空欄のときに2・3年次の欠席理由を左に詰めて1年次に入れないでください！"
+        "欠席0日の学年に他学年の理由を入れないこと。\n"
+        "3. 【評定（grades）】書類に評定（1〜5の数字）がある教科をすべて読み取り、grades 配列に必ず出力してください。"
+        "1〜3年の区別がない表の場合は grade3 に数字を入れてください。\n"
+        "4. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】で出力し、無ければ \"\" にしてください。\n"
+        "5. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
         "【出力JSON形式】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
@@ -580,9 +656,9 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         '"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
-        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],'
+        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}],'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある教科を出力（学年区別のない表は grade3）。"
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科を出力してください。"
     )
 
     def post_chat(use_think_false: bool) -> requests.Response:
@@ -590,7 +666,7 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
             "model": model,
             "stream": False,
             "keep_alive": "30m",
-            "options": {"temperature": 0.0, "num_ctx": 4096, "num_predict": 2048},
+            "options": {"temperature": 0.0, "num_ctx": 4096, "num_predict": 3072},
             "messages": [{"role": "user", "content": prompt, "images": [img_b64]}],
         }
         if use_think_false:
