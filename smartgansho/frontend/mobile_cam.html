@@ -1,1 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Smart 願書｜スマホ撮影専用</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 14px; background: #0f172a; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Yu Gothic UI", sans-serif;
+      display: flex; flex-direction: column; min-height: 100vh; gap: 12px;
+    }
+    .head { display: flex; justify-content: space-between; align-items: center; }
+    .badge { background: #2563eb; color: #fff; padding: 6px 12px; border-radius: 8px; font-weight: 800; font-size: 1rem; }
+    .count { font-size: 1rem; font-weight: 700; color: #38bdf8; }
+    .note {
+      background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+      padding: 10px 12px; font-size: 0.9rem; line-height: 1.45; color: #cbd5e1;
+    }
+    .video-box {
+      flex: 1; background: #000; border-radius: 12px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center; min-height: 45vh;
+      border: 2px solid #334155;
+    }
+    video { width: 100%; height: 100%; max-height: 58vh; object-fit: contain; display: block; }
+    .actions { display: flex; flex-direction: column; gap: 10px; }
+    .row { display: flex; gap: 10px; }
+    button {
+      border: none; border-radius: 12px; padding: 16px; font-size: 1.15rem; font-weight: 800;
+      cursor: pointer; color: #fff;
+    }
+    button:disabled { opacity: 0.45; }
+    .btn-shoot { background: #059669; flex: 2; font-size: 1.25rem; }
+    .btn-switch { background: #334155; flex: 1; font-size: 1rem; }
+    .btn-native { background: #1d4ed8; width: 100%; font-size: 1rem; padding: 13px; }
+    .status {
+      text-align: center; font-weight: 700; font-size: 1rem; min-height: 26px; color: #4ade80;
+    }
+    .warn { color: #fbbf24; background: #451a03; padding: 10px; border-radius: 8px; font-size: 0.9rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <span class="badge">Smart 願書｜撮影専用</span>
+    <span class="count" id="sentCount">PCへ送信: 0枚</span>
+  </div>
 
+  <div class="note">
+    撮った写真はそのまま PC の「読み取り前の準備」に送られ、<strong>このスマホ内には残りません</strong>（他の生徒の名簿も表示されません）。
+  </div>
+
+  <div class="video-box">
+    <video id="video" autoplay playsinline muted></video>
+  </div>
+
+  <div id="warnBox" class="warn"></div>
+  <div id="statusText" class="status"></div>
+
+  <div class="actions">
+    <div class="row">
+      <button id="btnSwitch" class="btn-switch" type="button">カメラ切替</button>
+      <button id="btnShoot" class="btn-shoot" type="button" disabled>📸 撮ってPCへ送る</button>
+    </div>
+    <input id="nativeInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+    <button id="btnNative" class="btn-native" type="button">標準カメラから送る（予備）</button>
+  </div>
+
+  <script>
+  (() => {
+    const video = document.getElementById('video');
+    const btnShoot = document.getElementById('btnShoot');
+    const btnSwitch = document.getElementById('btnSwitch');
+    const btnNative = document.getElementById('btnNative');
+    const nativeInput = document.getElementById('nativeInput');
+    const statusText = document.getElementById('statusText');
+    const warnBox = document.getElementById('warnBox');
+    const sentCountEl = document.getElementById('sentCount');
+
+    let stream = null;
+    let facing = 'environment';
+    let sentCount = 0;
+
+    function showWarn(msg) {
+      warnBox.textContent = msg;
+      warnBox.style.display = 'block';
+    }
+
+    async function startCam() {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      btnShoot.disabled = true;
+      warnBox.style.display = 'none';
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showWarn('ライブカメラを使用するには HTTPS 接続が必要です。下の「標準カメラから送る」ボタンを使うか、HTTPS証明書を設定してください。');
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false,
+        });
+        video.srcObject = stream;
+        await video.play();
+        btnShoot.disabled = false;
+      } catch (err) {
+        showWarn(`カメラを起動できませんでした（${err.message || err.name}）。カメラの許可を確認してください。`);
+      }
+    }
+
+    async function sendToPc(dataUrl, fileName) {
+      statusText.style.color = '#fbbf24';
+      statusText.textContent = 'PCへ送信中...';
+      try {
+        const res = await fetch('/api/inbox/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileName, dataUrl }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        sentCount += 1;
+        sentCountEl.textContent = `PCへ送信: ${sentCount}枚`;
+        statusText.style.color = '#4ade80';
+        statusText.textContent = `✓ ${sentCount}枚目をPCへ送信しました（スマホ側からは破棄済み）`;
+      } catch (err) {
+        statusText.style.color = '#f87171';
+        statusText.textContent = `送信失敗: ${err.message}`;
+      }
+    }
+
+    btnShoot.onclick = async () => {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return;
+      btnShoot.disabled = true;
+
+      const cv = document.createElement('canvas');
+      cv.width = vw;
+      cv.height = vh;
+      cv.getContext('2d').drawImage(video, 0, 0, vw, vh);
+      const dataUrl = cv.toDataURL('image/jpeg', 0.90);
+      cv.width = 0; cv.height = 0;
+
+      const timeStr = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+      await sendToPc(dataUrl, `スマホ撮影_${sentCount + 1}_${timeStr}.jpg`);
+      btnShoot.disabled = false;
+    };
+
+    btnSwitch.onclick = () => {
+      facing = facing === 'environment' ? 'user' : 'environment';
+      startCam();
+    };
+
+    btnNative.onclick = () => nativeInput.click();
+    nativeInput.onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => sendToPc(String(reader.result), file.name);
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    };
+
+    window.addEventListener('beforeunload', () => {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    });
+
+    startCam();
+  })();
+  </script>
+</body>
+</html>
