@@ -1,5 +1,38 @@
 (() => {
-  const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor, HallucinationGuard } = window.SmartGansho;
+  const SG = window.SmartGansho || {};
+  const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor, HallucinationGuard } = SG;
+
+  // 万が一、他のJSファイル（config / storage / mask_editor）が読み込めていない場合は画面に表示
+  const missingModules = [];
+  if (!Config) missingModules.push('config.js');
+  if (!Utils) missingModules.push('config.js (Utils)');
+  if (!Storage) missingModules.push('storage.js');
+  if (!Exporter) missingModules.push('storage.js (Exporter)');
+  if (!MaskEditor) missingModules.push('mask_editor.js');
+
+  if (missingModules.length > 0) {
+    const banner = document.getElementById('step1Banner');
+    if (banner) {
+      banner.textContent =
+        `【設定エラー】次のファイルが正しく読み込めていません: ${missingModules.join(', ')}。` +
+        `VS Codeで保存（Ctrl+S）し忘れていないか、中身が空や途中切れになっていないか確認してください。`;
+      banner.classList.remove('hidden');
+    }
+    alert(`JSファイルが読み込めていません:\n${missingModules.join(', ')}`);
+    return;
+  }
+
+  const missingIds = [];
+  function byId(id) {
+    const el = document.getElementById(id);
+    if (!el && !missingIds.includes(id)) missingIds.push(id);
+    return el;
+  }
+  function onId(id, prop, fn) {
+    const el = byId(id);
+    if (el) el[prop] = fn;
+    return el;
+  }
 
   const initSet = Storage.loadInitialSettings();
   const state = {
@@ -12,8 +45,8 @@
     zoom: 1,
     filterMode: 'all',
     searchTerm: '',
-    graduationDate: initSet.graduationDate,
-    saveMode: initSet.saveMode,
+    graduationDate: initSet.graduationDate || Storage.getDefaultGradDate(),
+    saveMode: initSet.saveMode || 'mode1',
     fontScale: localStorage.getItem(Config.KEY_FONT) || 'standard',
     sessionVaultPassword: '',
     vaultInfo: null,
@@ -38,7 +71,8 @@
   }
 
   function showToast(msg) {
-    const el = document.getElementById('toast');
+    const el = byId('toast');
+    if (!el) return;
     el.textContent = msg;
     el.classList.add('show');
     setTimeout(() => el.classList.remove('show'), 4500);
@@ -57,9 +91,9 @@
     const wkLabel = document.getElementById('graduationWeekdayLabel');
     if (dateInput) dateInput.value = state.graduationDate;
 
-    const wkIdx = Storage.getWeekdayIndex(state.graduationDate);
+    const wkIdx = Storage.getWeekdayIndex ? Storage.getWeekdayIndex(state.graduationDate) : null;
     if (wkSelect && wkIdx !== null) wkSelect.value = String(wkIdx);
-    if (wkLabel) {
+    if (wkLabel && Storage.formatDateWithWeekday) {
       const formatted = Storage.formatDateWithWeekday(state.graduationDate);
       const expired = Storage.isGradExpired(state.graduationDate);
       wkLabel.textContent = formatted
@@ -70,91 +104,117 @@
   }
 
   function renderHeader() {
-    document.getElementById('btnDarkMode').textContent = document.documentElement.classList.contains('dark') ? 'ライトモード' : 'ダークモード';
+    const darkBtn = byId('btnDarkMode');
+    if (darkBtn) darkBtn.textContent = document.documentElement.classList.contains('dark') ? 'ライトモード' : 'ダークモード';
     const fontLabels = { standard: '標準', large: '大きめ', xlarge: '特大' };
-    document.getElementById('btnFontSize').textContent = `文字サイズ: ${fontLabels[state.fontScale] || '標準'}`;
+    const fontBtn = byId('btnFontSize');
+    if (fontBtn) fontBtn.textContent = `文字サイズ: ${fontLabels[state.fontScale] || '標準'}`;
 
     const total = state.reports.length;
     const confirmed = state.reports.filter((r) => r.isConfirmed).length;
     const pct = total === 0 ? 0 : Math.round((confirmed / total) * 100);
 
     [1, 2, 3].forEach((n) => {
-      const btn = document.getElementById('stepBtn' + n);
+      const btn = byId('stepBtn' + n);
+      if (!btn) return;
       btn.classList.remove('active', 'done');
       if (state.step === n) btn.classList.add('active');
       else if (n === 1 && total > 0) btn.classList.add('done');
       else if (n === 2 && total > 0 && confirmed === total) btn.classList.add('done');
     });
 
-    document.getElementById('stepBadge1').textContent = state.stagedDocs.length > 0 ? `${state.stagedDocs.length}件待機` : (total > 0 ? '✓ 完了' : '準備');
-    document.getElementById('stepBadge2').textContent = `${confirmed}/${total}名`;
-    document.getElementById('overallBar').style.width = `${pct}%`;
-    document.getElementById('overallPercent').textContent = `達成率 ${pct}%`;
-    document.getElementById('overallText').textContent = total === 0
-      ? `現在の状態：書類待ち（待機 ${state.stagedDocs.length}件）`
-      : `全体の確認進捗： ${total}名中 ${confirmed}名 確認完了（残り ${total - confirmed}名）`;
+    const b1 = byId('stepBadge1');
+    if (b1) b1.textContent = state.stagedDocs.length > 0 ? `${state.stagedDocs.length}件待機` : (total > 0 ? '✓ 完了' : '準備');
+    const b2 = byId('stepBadge2');
+    if (b2) b2.textContent = `${confirmed}/${total}名`;
+    const bar = byId('overallBar');
+    if (bar) bar.style.width = `${pct}%`;
+    const pctEl = byId('overallPercent');
+    if (pctEl) pctEl.textContent = `達成率 ${pct}%`;
+    const txtEl = byId('overallText');
+    if (txtEl) {
+      txtEl.textContent = total === 0
+        ? `現在の状態：書類待ち（待機 ${state.stagedDocs.length}件）`
+        : `全体の確認進捗： ${total}名中 ${confirmed}名 確認完了（残り ${total - confirmed}名）`;
+    }
 
-    document.getElementById('viewStep1').classList.toggle('hidden', state.step !== 1);
-    document.getElementById('viewStep2').classList.toggle('hidden', state.step !== 2);
-    document.getElementById('viewStep3').classList.toggle('hidden', state.step !== 3);
+    const v1 = byId('viewStep1');
+    const v2 = byId('viewStep2');
+    const v3 = byId('viewStep3');
+    if (v1) v1.classList.toggle('hidden', state.step !== 1);
+    if (v2) v2.classList.toggle('hidden', state.step !== 2);
+    if (v3) v3.classList.toggle('hidden', state.step !== 3);
   }
 
   function updateApprovalState() {
     const chks = Array.from(document.querySelectorAll('.approval-chk'));
     const ok = chks.every((c) => c.checked);
-    document.getElementById('btnStartOcr').disabled = !ok || state.stagedDocs.length === 0;
+    const btn = byId('btnStartOcr');
+    if (btn) btn.disabled = !ok || state.stagedDocs.length === 0;
   }
 
   function renderStep1() {
-    const go2 = document.getElementById('btnGoStep2From1');
-    go2.classList.toggle('hidden', state.reports.length === 0);
-    go2.textContent = `確認画面へ進む（${state.reports.length}名） →`;
+    const go2 = byId('btnGoStep2From1');
+    if (go2) {
+      go2.classList.toggle('hidden', state.reports.length === 0);
+      go2.textContent = `確認画面へ進む（${state.reports.length}名） →`;
+    }
 
     const resumeVault1 = document.getElementById('btnResumeVaultFrom1');
-    resumeVault1.classList.toggle('hidden', !(state.vaultInfo && state.vaultInfo.exists));
+    if (resumeVault1) resumeVault1.classList.toggle('hidden', !(state.vaultInfo && state.vaultInfo.exists));
 
-    const area = document.getElementById('stagingArea');
+    const area = byId('stagingArea');
+    if (!area) return;
     area.classList.toggle('hidden', state.stagedDocs.length === 0);
     if (state.stagedDocs.length === 0) return;
 
-    document.getElementById('stagedTitle').textContent = `読み取り前の準備・黒塗りマスキング（${state.stagedDocs.length}件）`;
-    document.getElementById('btnStartOcr').textContent = `読み取り開始（${state.stagedDocs.length}件）`;
+    const stTitle = byId('stagedTitle');
+    if (stTitle) stTitle.textContent = `読み取り前の準備・黒塗りマスキング（${state.stagedDocs.length}件）`;
+    const btnOcr = byId('btnStartOcr');
+    if (btnOcr) btnOcr.textContent = `読み取り開始（${state.stagedDocs.length}件）`;
     updateApprovalState();
 
-    const listEl = document.getElementById('stagedList');
-    listEl.innerHTML = '';
-    state.stagedDocs.forEach((doc, idx) => {
-      const div = document.createElement('div');
-      div.className = 'list-item' + (doc.id === state.selectedStagedId ? ' selected' : '');
-      div.innerHTML = `<div style="min-width:0; flex:1;"><strong>${idx + 1}. ${Utils.escapeHtml(doc.fileName)}</strong><div style="font-size:0.84rem; color:var(--muted);">黒塗り: ${doc.redactions.length}か所</div></div>`;
-      const del = document.createElement('button');
-      del.type = 'button'; del.className = 'btn'; del.textContent = '削除';
-      del.onclick = (e) => {
-        e.stopPropagation();
-        state.stagedDocs = state.stagedDocs.filter((d) => d.id !== doc.id);
-        if (state.selectedStagedId === doc.id) state.selectedStagedId = state.stagedDocs[0]?.id || null;
-        renderAll();
-      };
-      div.onclick = () => { state.selectedStagedId = doc.id; renderStep1(); };
-      div.appendChild(del);
-      listEl.appendChild(div);
-    });
+    const listEl = byId('stagedList');
+    if (listEl) {
+      listEl.innerHTML = '';
+      state.stagedDocs.forEach((doc, idx) => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (doc.id === state.selectedStagedId ? ' selected' : '');
+        div.innerHTML = `<div style="min-width:0; flex:1;"><strong>${idx + 1}. ${Utils.escapeHtml(doc.fileName)}</strong><div style="font-size:0.84rem; color:var(--muted);">黒塗り: ${doc.redactions.length}か所</div></div>`;
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'btn'; del.textContent = '削除';
+        del.onclick = (e) => {
+          e.stopPropagation();
+          state.stagedDocs = state.stagedDocs.filter((d) => d.id !== doc.id);
+          if (state.selectedStagedId === doc.id) state.selectedStagedId = state.stagedDocs[0]?.id || null;
+          renderAll();
+        };
+        div.onclick = () => { state.selectedStagedId = doc.id; renderStep1(); };
+        div.appendChild(del);
+        listEl.appendChild(div);
+      });
+    }
 
     const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId) || state.stagedDocs[0];
-    document.getElementById('maskPreviewImg').src = cur.rawDataUrl;
-    const layer = document.getElementById('maskBoxesLayer');
-    layer.innerHTML = '';
-    cur.redactions.forEach((rect) => {
-      const b = document.createElement('div');
-      b.className = 'mask-rect';
-      b.style.left = `${rect.x * 100}%`;
-      b.style.top = `${rect.y * 100}%`;
-      b.style.width = `${rect.width * 100}%`;
-      b.style.height = `${rect.height * 100}%`;
-      layer.appendChild(b);
-    });
-    document.getElementById('btnToggleMask').textContent = `黒塗りで隠す ${state.isMaskMode ? '（入）' : '（切）'}`;
-    document.getElementById('maskSurface').style.cursor = state.isMaskMode ? 'crosshair' : 'default';
+    const previewImg = byId('maskPreviewImg');
+    if (previewImg) previewImg.src = cur.rawDataUrl;
+    const layer = byId('maskBoxesLayer');
+    if (layer) {
+      layer.innerHTML = '';
+      cur.redactions.forEach((rect) => {
+        const b = document.createElement('div');
+        b.className = 'mask-rect';
+        b.style.left = `${rect.x * 100}%`;
+        b.style.top = `${rect.y * 100}%`;
+        b.style.width = `${rect.width * 100}%`;
+        b.style.height = `${rect.height * 100}%`;
+        layer.appendChild(b);
+      });
+    }
+    const togBtn = byId('btnToggleMask');
+    if (togBtn) togBtn.textContent = `黒塗りで隠す ${state.isMaskMode ? '（入）' : '（切）'}`;
+    const surface = byId('maskSurface');
+    if (surface) surface.style.cursor = state.isMaskMode ? 'crosshair' : 'default';
   }
 
   function applyVerifyZoomStyle() {
@@ -193,30 +253,32 @@
 
   function refreshStep2Warnings(rep) {
     const { uncertainFields, fieldKinds, warnings } = inspectReportSafe(rep);
-    const alertBox = document.getElementById('reviewAlertBox');
+    const alertBox = byId('reviewAlertBox');
     const aiAlerts = [...(rep.reviewAlerts || [])];
 
     const warnCount = warnings.filter((w) => w.kind === 'warn').length;
     const uncertainCount = warnings.filter((w) => w.kind === 'uncertain').length;
     const emptyCount = warnings.filter((w) => w.kind === 'empty').length;
 
-    if (warnings.length > 0 || uncertainFields.size > 0 || aiAlerts.length > 0) {
-      alertBox.classList.remove('hidden');
-      const itemsHtml = warnings.map((w) => {
-        const suspectBadges = (w.suspects || []).map((ch) => (
-          `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.25rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
-        )).join('');
-        const prefix = w.kind === 'empty' ? '[未記入] ' : (w.kind === 'uncertain' ? '[不安です] ' : '[要注意] ');
-        return `<li style="margin-bottom:4px;"><strong>${prefix}</strong>${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
-      });
-      aiAlerts.forEach((a) => itemsHtml.push(`<li>${Utils.escapeHtml(a)}</li>`));
+    if (alertBox) {
+      if (warnings.length > 0 || uncertainFields.size > 0 || aiAlerts.length > 0) {
+        alertBox.classList.remove('hidden');
+        const itemsHtml = warnings.map((w) => {
+          const suspectBadges = (w.suspects || []).map((ch) => (
+            `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.25rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
+          )).join('');
+          const prefix = w.kind === 'empty' ? '[未記入] ' : (w.kind === 'uncertain' ? '[不安です] ' : '[要注意] ');
+          return `<li style="margin-bottom:4px;"><strong>${prefix}</strong>${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
+        });
+        aiAlerts.forEach((a) => itemsHtml.push(`<li>${Utils.escapeHtml(a)}</li>`));
 
-      alertBox.innerHTML =
-        `<strong>⚠ 確認が必要な項目があります（要注意 ${warnCount}件 / 不安 ${uncertainCount}件 / 未記入 ${emptyCount}件）</strong>` +
-        `<div style="font-size:0.88rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて確認してください。</div>` +
-        (itemsHtml.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml.join('')}</ul>` : '');
-    } else {
-      alertBox.classList.add('hidden');
+        alertBox.innerHTML =
+          `<strong>⚠ 確認が必要な項目があります（要注意 ${warnCount}件 / 不安 ${uncertainCount}件 / 未記入 ${emptyCount}件）</strong>` +
+          `<div style="font-size:0.88rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて確認してください。</div>` +
+          (itemsHtml.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml.join('')}</ul>` : '');
+      } else {
+        alertBox.classList.add('hidden');
+      }
     }
 
     document.querySelectorAll('#viewStep2 .field[data-f]').forEach((el) => {
@@ -224,6 +286,7 @@
       const isW = uncertainFields.has(key);
       el.classList.toggle('warn', isW);
       const lbl = el.querySelector('label');
+      if (!lbl) return;
       const oldTag = lbl.querySelector('.warn-tag');
       if (oldTag) oldTag.remove();
       if (isW) {
@@ -277,154 +340,172 @@
 
   function renderStep2() {
     const empty = state.reports.length === 0;
-    document.getElementById('step2Empty').classList.toggle('hidden', !empty);
-    document.getElementById('step2Content').classList.toggle('hidden', empty);
+    const s2e = byId('step2Empty');
+    const s2c = byId('step2Content');
+    if (s2e) s2e.classList.toggle('hidden', !empty);
+    if (s2c) s2c.classList.toggle('hidden', empty);
     if (empty) return;
 
-    const tabsEl = document.getElementById('reportTabs');
-    tabsEl.innerHTML = '';
-    state.reports.forEach((r, i) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn' + (r.id === state.selectedReportId ? ' btn-primary' : '');
-      b.textContent = `${i + 1}. ${r.studentInfo.name || r.fileName} ${r.isConfirmed ? '✓' : '⚠'}`;
-      b.onclick = () => { state.selectedReportId = r.id; state.zoom = 1; renderStep2(); };
-      tabsEl.appendChild(b);
-    });
+    const tabsEl = byId('reportTabs');
+    if (tabsEl) {
+      tabsEl.innerHTML = '';
+      state.reports.forEach((r, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn' + (r.id === state.selectedReportId ? ' btn-primary' : '');
+        b.textContent = `${i + 1}. ${r.studentInfo.name || r.fileName} ${r.isConfirmed ? '✓' : '⚠'}`;
+        b.onclick = () => { state.selectedReportId = r.id; state.zoom = 1; renderStep2(); };
+        tabsEl.appendChild(b);
+      });
+    }
 
     const rep = state.reports.find((r) => r.id === state.selectedReportId) || state.reports[0];
     state.selectedReportId = rep.id;
 
-    document.getElementById('verifyTitle').textContent =
-      `読み取り内容の確認・修正（${rep.isConfirmed ? '確認完了' : '未確認'}）`;
+    const vTitle = byId('verifyTitle');
+    if (vTitle) vTitle.textContent = `読み取り内容の確認・修正（${rep.isConfirmed ? '確認完了' : '未確認'}）`;
 
-    const vImg = document.getElementById('verifyImage');
-    const noImg = document.getElementById('verifyNoImage');
-    if (rep.imageDataUrl) {
-      vImg.src = rep.imageDataUrl;
-      vImg.classList.remove('hidden');
-      noImg.classList.add('hidden');
-      applyVerifyZoomStyle();
-    } else {
-      vImg.classList.add('hidden');
-      noImg.classList.remove('hidden');
+    const vImg = byId('verifyImage');
+    const noImg = byId('verifyNoImage');
+    if (vImg && noImg) {
+      if (rep.imageDataUrl) {
+        vImg.src = rep.imageDataUrl;
+        vImg.classList.remove('hidden');
+        noImg.classList.add('hidden');
+        applyVerifyZoomStyle();
+      } else {
+        vImg.classList.add('hidden');
+        noImg.classList.remove('hidden');
+      }
     }
 
     const emptyHint = '未記入（読み取れなかった場合は原本を見て入力）';
     ['f_name', 'f_nameKana', 'f_birthDate', 'f_middleSchoolName', 'f_examNumber', 'f_club', 'f_council', 'f_reason', 'f_notes']
-      .forEach((id) => { document.getElementById(id).placeholder = emptyHint; });
+      .forEach((id) => {
+        const el = byId(id);
+        if (el) el.placeholder = emptyHint;
+      });
 
-    document.getElementById('f_name').value = rep.studentInfo.name || '';
-    document.getElementById('f_nameKana').value = rep.studentInfo.nameKana || '';
-    document.getElementById('f_birthDate').value = rep.studentInfo.birthDate || '';
-    document.getElementById('f_middleSchoolName').value = rep.studentInfo.middleSchoolName || '';
-    document.getElementById('f_examNumber').value = rep.studentInfo.examNumber || '';
-    document.getElementById('f_gender').value = normalizeGender(rep.studentInfo.gender);
-    document.getElementById('f_club').value = rep.activities.clubActivity || '';
-    document.getElementById('f_council').value = rep.activities.studentCouncil || '';
-    document.getElementById('f_reason').value = rep.remarks.recommendationReason || '';
-    document.getElementById('f_notes').value = rep.remarks.comprehensiveNotes || '';
+    const setVal = (id, v) => { const el = byId(id); if (el) el.value = v; };
+    setVal('f_name', rep.studentInfo.name || '');
+    setVal('f_nameKana', rep.studentInfo.nameKana || '');
+    setVal('f_birthDate', rep.studentInfo.birthDate || '');
+    setVal('f_middleSchoolName', rep.studentInfo.middleSchoolName || '');
+    setVal('f_examNumber', rep.studentInfo.examNumber || '');
+    setVal('f_gender', normalizeGender(rep.studentInfo.gender));
+    setVal('f_club', rep.activities.clubActivity || '');
+    setVal('f_council', rep.activities.studentCouncil || '');
+    setVal('f_reason', rep.remarks.recommendationReason || '');
+    setVal('f_notes', rep.remarks.comprehensiveNotes || '');
 
     const rawDetails = document.getElementById('rawOcrDetails');
     const rawPre = document.getElementById('rawOcrPre');
-    if (rep.rawOcrText) {
-      rawDetails.classList.remove('hidden');
-      rawPre.textContent = rep.rawOcrText;
-    } else {
-      rawDetails.classList.add('hidden');
+    if (rawDetails && rawPre) {
+      if (rep.rawOcrText) {
+        rawDetails.classList.remove('hidden');
+        rawPre.textContent = rep.rawOcrText;
+      } else {
+        rawDetails.classList.add('hidden');
+      }
     }
 
-    const attBody = document.getElementById('attendanceBody');
-    attBody.innerHTML = '';
-    const gradeKeys = ['grade1', 'grade2', 'grade3'];
-    [['grade1', '1年'], ['grade2', '2年'], ['grade3', '3年']].forEach(([gk, label], idx) => {
-      const g = rep.attendance[gk];
-      const tr = document.createElement('tr');
-      tr.setAttribute('data-att-grade', gk);
-      tr.innerHTML = `<td><strong>${label}</strong></td>
-        <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
-        <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
-        <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
-        <td><div style="display:flex; gap:4px; align-items:center;"><input type="text" style="flex:1; min-width:100px;" value="${Utils.escapeHtml(g.reason)}"></div></td>`;
-      const ins = tr.querySelectorAll('input');
-      ins[0].oninput = () => {
-        g.absentDays = Number(ins[0].value) || 0;
-        Storage.recalcReport(rep);
-        document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
-        refreshStep2Warnings(rep);
-        persistReports();
-      };
-      ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; refreshStep2Warnings(rep); persistReports(); };
-      ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; refreshStep2Warnings(rep); persistReports(); };
-      ins[3].oninput = () => { g.reason = ins[3].value; refreshStep2Warnings(rep); persistReports(); };
-
-      const reasonBox = ins[3].parentElement;
-      if (idx > 0) {
-        const btnUp = document.createElement('button');
-        btnUp.type = 'button'; btnUp.className = 'btn'; btnUp.style.padding = '4px 8px';
-        btnUp.title = `${idx}年次の理由と入れ替え`; btnUp.textContent = '↑';
-        btnUp.onclick = () => {
-          const prevKey = gradeKeys[idx - 1];
-          const tmp = rep.attendance[prevKey].reason;
-          rep.attendance[prevKey].reason = rep.attendance[gk].reason;
-          rep.attendance[gk].reason = tmp;
-          persistReports();
-          renderStep2();
-          showToast(`${label} と ${idx}年 の理由を入れ替えました。`);
-        };
-        reasonBox.appendChild(btnUp);
-      }
-      if (idx < 2) {
-        const btnDown = document.createElement('button');
-        btnDown.type = 'button'; btnDown.className = 'btn'; btnDown.style.padding = '4px 8px';
-        btnDown.title = `${idx + 2}年次の理由と入れ替え`; btnDown.textContent = '↓';
-        btnDown.onclick = () => {
-          const nextKey = gradeKeys[idx + 1];
-          const tmp = rep.attendance[nextKey].reason;
-          rep.attendance[nextKey].reason = rep.attendance[gk].reason;
-          rep.attendance[gk].reason = tmp;
-          persistReports();
-          renderStep2();
-          showToast(`${label} と ${idx + 2}年 の理由を入れ替えました。`);
-        };
-        reasonBox.appendChild(btnDown);
-      }
-
-      const btnClearRsn = document.createElement('button');
-      btnClearRsn.type = 'button'; btnClearRsn.className = 'btn'; btnClearRsn.style.padding = '4px 8px';
-      btnClearRsn.title = `${label}の理由を消す`; btnClearRsn.textContent = '×';
-      btnClearRsn.onclick = () => {
-        rep.attendance[gk].reason = '';
-        persistReports();
-        renderStep2();
-        showToast(`${label}の欠席理由を消去しました。`);
-      };
-      reasonBox.appendChild(btnClearRsn);
-
-      attBody.appendChild(tr);
-    });
-    document.getElementById('absentTotalBadge').textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
-
-    const grBody = document.getElementById('gradesBody');
-    grBody.innerHTML = '';
-    rep.grades.forEach((sub) => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${Utils.escapeHtml(sub.subject)}</td>
-        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade1 ?? ''}"></td>
-        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade2 ?? ''}"></td>
-        <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade3 ?? ''}"></td>`;
-      const ins = tr.querySelectorAll('input');
-      ['grade1', 'grade2', 'grade3'].forEach((k, idx) => {
-        ins[idx].oninput = () => {
-          const v = ins[idx].value;
-          sub[k] = v === '' ? null : Math.min(5, Math.max(1, Math.round(Number(v))));
+    const attBody = byId('attendanceBody');
+    if (attBody) {
+      attBody.innerHTML = '';
+      const gradeKeys = ['grade1', 'grade2', 'grade3'];
+      [['grade1', '1年'], ['grade2', '2年'], ['grade3', '3年']].forEach(([gk, label], idx) => {
+        const g = rep.attendance[gk];
+        const tr = document.createElement('tr');
+        tr.setAttribute('data-att-grade', gk);
+        tr.innerHTML = `<td><strong>${label}</strong></td>
+          <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
+          <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
+          <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
+          <td><div style="display:flex; gap:4px; align-items:center;"><input type="text" style="flex:1; min-width:100px;" value="${Utils.escapeHtml(g.reason)}"></div></td>`;
+        const ins = tr.querySelectorAll('input');
+        ins[0].oninput = () => {
+          g.absentDays = Number(ins[0].value) || 0;
           Storage.recalcReport(rep);
+          const badge = byId('absentTotalBadge');
+          if (badge) badge.textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
           refreshStep2Warnings(rep);
           persistReports();
         };
+        ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; refreshStep2Warnings(rep); persistReports(); };
+        ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; refreshStep2Warnings(rep); persistReports(); };
+        ins[3].oninput = () => { g.reason = ins[3].value; refreshStep2Warnings(rep); persistReports(); };
+
+        const reasonBox = ins[3].parentElement;
+        if (idx > 0) {
+          const btnUp = document.createElement('button');
+          btnUp.type = 'button'; btnUp.className = 'btn'; btnUp.style.padding = '4px 8px';
+          btnUp.title = `${idx}年次の理由と入れ替え`; btnUp.textContent = '↑';
+          btnUp.onclick = () => {
+            const prevKey = gradeKeys[idx - 1];
+            const tmp = rep.attendance[prevKey].reason;
+            rep.attendance[prevKey].reason = rep.attendance[gk].reason;
+            rep.attendance[gk].reason = tmp;
+            persistReports();
+            renderStep2();
+            showToast(`${label} と ${idx}年 の理由を入れ替えました。`);
+          };
+          reasonBox.appendChild(btnUp);
+        }
+        if (idx < 2) {
+          const btnDown = document.createElement('button');
+          btnDown.type = 'button'; btnDown.className = 'btn'; btnDown.style.padding = '4px 8px';
+          btnDown.title = `${idx + 2}年次の理由と入れ替え`; btnDown.textContent = '↓';
+          btnDown.onclick = () => {
+            const nextKey = gradeKeys[idx + 1];
+            const tmp = rep.attendance[nextKey].reason;
+            rep.attendance[nextKey].reason = rep.attendance[gk].reason;
+            rep.attendance[gk].reason = tmp;
+            persistReports();
+            renderStep2();
+            showToast(`${label} と ${idx + 2}年 の理由を入れ替えました。`);
+          };
+          reasonBox.appendChild(btnDown);
+        }
+
+        const btnClearRsn = document.createElement('button');
+        btnClearRsn.type = 'button'; btnClearRsn.className = 'btn'; btnClearRsn.style.padding = '4px 8px';
+        btnClearRsn.title = `${label}の理由を消す`; btnClearRsn.textContent = '×';
+        btnClearRsn.onclick = () => {
+          rep.attendance[gk].reason = '';
+          persistReports();
+          renderStep2();
+          showToast(`${label}の欠席理由を消去しました。`);
+        };
+        reasonBox.appendChild(btnClearRsn);
+
+        attBody.appendChild(tr);
       });
-      grBody.appendChild(tr);
-    });
+    }
+    const absentBadge = byId('absentTotalBadge');
+    if (absentBadge) absentBadge.textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+
+    const grBody = byId('gradesBody');
+    if (grBody) {
+      grBody.innerHTML = '';
+      rep.grades.forEach((sub) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${Utils.escapeHtml(sub.subject)}</td>
+          <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade1 ?? ''}"></td>
+          <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade2 ?? ''}"></td>
+          <td><input type="number" min="1" max="5" class="num-in" value="${sub.grade3 ?? ''}"></td>`;
+        const ins = tr.querySelectorAll('input');
+        ['grade1', 'grade2', 'grade3'].forEach((k, idx) => {
+          ins[idx].oninput = () => {
+            const v = ins[idx].value;
+            sub[k] = v === '' ? null : Math.min(5, Math.max(1, Math.round(Number(v))));
+            Storage.recalcReport(rep);
+            refreshStep2Warnings(rep);
+            persistReports();
+          };
+        });
+        grBody.appendChild(tr);
+      });
+    }
 
     refreshStep2Warnings(rep);
   }
@@ -433,27 +514,32 @@
     document.querySelectorAll('input[name="saveMode"]').forEach((r) => {
       r.checked = r.value === state.saveMode;
     });
-    document.getElementById('mode1Panel').classList.toggle('hidden', state.saveMode !== 'mode1');
-    document.getElementById('mode2Panel').classList.toggle('hidden', state.saveMode !== 'mode2');
+    const m1 = document.getElementById('mode1Panel');
+    const m2 = document.getElementById('mode2Panel');
+    if (m1) m1.classList.toggle('hidden', state.saveMode !== 'mode1');
+    if (m2) m2.classList.toggle('hidden', state.saveMode !== 'mode2');
 
     const pathEl = document.getElementById('vaultPathText');
     const stEl = document.getElementById('vaultStatusText');
-    if (state.vaultInfo) {
-      pathEl.textContent = state.vaultInfo.path;
-      const autoNote = state.sessionVaultPassword ? ' / 自動暗号化保存 ON（合言葉セット済み）' : '';
-      stEl.textContent = state.vaultInfo.exists
-        ? `保存済みデータあり（${(state.vaultInfo.sizeBytes / 1024).toFixed(1)} KB / 更新: ${state.vaultInfo.updatedAt}）${autoNote}`
-        : `保存ファイルはまだありません${autoNote}`;
-    } else {
-      pathEl.textContent = '（start_windows.bat 等でローカルサーバーを起動すると使えます）';
-      stEl.textContent = 'サーバー未接続';
+    if (pathEl && stEl) {
+      if (state.vaultInfo) {
+        pathEl.textContent = state.vaultInfo.path;
+        const autoNote = state.sessionVaultPassword ? ' / 自動暗号化保存 ON（合言葉セット済み）' : '';
+        stEl.textContent = state.vaultInfo.exists
+          ? `保存済みデータあり（${(state.vaultInfo.sizeBytes / 1024).toFixed(1)} KB / 更新: ${state.vaultInfo.updatedAt}）${autoNote}`
+          : `保存ファイルはまだありません${autoNote}`;
+      } else {
+        pathEl.textContent = '（start_windows.bat 等でローカルサーバーを起動すると使えます）';
+        stEl.textContent = 'サーバー未接続';
+      }
     }
   }
 
   function renderStep3() {
     const total = state.reports.length;
     const confirmed = state.reports.filter((r) => r.isConfirmed).length;
-    document.getElementById('exportSummary').textContent = `登録 ${total}名（確認完了 ${confirmed}名）· 数式インジェクション対策済みで出力`;
+    const expSum = byId('exportSummary');
+    if (expSum) expSum.textContent = `登録 ${total}名（確認完了 ${confirmed}名）· 数式インジェクション対策済みで出力`;
     renderSaveModePanel();
     renderGraduationControls();
 
@@ -467,7 +553,8 @@
       return true;
     });
 
-    const tbody = document.getElementById('exportTableBody');
+    const tbody = byId('exportTableBody');
+    if (!tbody) return;
     tbody.innerHTML = '';
     if (list.length === 0) {
       tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--muted);">該当する生徒データがありません</td></tr>';
@@ -508,7 +595,6 @@
     if (state.step === 3) renderStep3();
   }
 
-  // --- スマホからの受信トレイポーリング ---
   async function pollInboxOnce() {
     try {
       const res = await fetch(`${Config.API_BASE}/api/inbox/poll`);
@@ -541,7 +627,6 @@
     state.inboxPollId = setInterval(pollInboxOnce, 2000);
   }
 
-  // --- 原本画像枠のドラッグ移動 ---
   (function initVerifyDragPan() {
     const box = document.getElementById('verifyImgBox');
     if (!box) return;
@@ -567,7 +652,6 @@
     box.addEventListener('pointercancel', endDrag);
   })();
 
-  // --- PCカメラ機能 ---
   function stopCamera() {
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach((t) => t.stop());
@@ -579,15 +663,15 @@
 
   async function startCamera(useDeviceId = false) {
     stopCamera();
-    const errBox = document.getElementById('cameraErrorBox');
-    const errText = document.getElementById('cameraErrorText');
-    const captureBtn = document.getElementById('btnCapturePhoto');
-    errBox.classList.add('hidden');
-    captureBtn.disabled = true;
+    const errBox = byId('cameraErrorBox');
+    const errText = byId('cameraErrorText');
+    const captureBtn = byId('btnCapturePhoto');
+    if (errBox) errBox.classList.add('hidden');
+    if (captureBtn) captureBtn.disabled = true;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      errText.textContent = 'この接続方法ではブラウザ内のライブカメラが使えません（下のボタンから端末のカメラを使えます）。';
-      errBox.classList.remove('hidden');
+      if (errText) errText.textContent = 'この接続方法ではブラウザ内のライブカメラが使えません（下のボタンから端末のカメラを使えます）。';
+      if (errBox) errBox.classList.remove('hidden');
       return;
     }
 
@@ -599,66 +683,74 @@
       const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
       state.cameraStream = stream;
 
-      const video = document.getElementById('cameraVideo');
-      video.srcObject = stream;
-      await video.play();
-      captureBtn.disabled = false;
+      const video = byId('cameraVideo');
+      if (video) {
+        video.srcObject = stream;
+        await video.play();
+      }
+      if (captureBtn) captureBtn.disabled = false;
 
       if (navigator.mediaDevices.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
         state.cameraDevices = devices.filter((d) => d.kind === 'videoinput');
       }
     } catch (err) {
-      errText.textContent = `カメラを起動できませんでした（${err.message || err.name}）。カメラの許可を確認するか、下のボタンから端末のカメラをお使いください。`;
-      errBox.classList.remove('hidden');
+      if (errText) errText.textContent = `カメラを起動できませんでした（${err.message || err.name}）。カメラの許可を確認するか、下のボタンから端末のカメラをお使いください。`;
+      if (errBox) errBox.classList.remove('hidden');
     }
   }
 
   function closeCameraModal() {
     stopCamera();
-    document.getElementById('cameraModal').classList.remove('open');
+    const modal = byId('cameraModal');
+    if (modal) modal.classList.remove('open');
     renderAll();
   }
 
   function askPassword({ title, desc, requireConfirm }) {
     return new Promise((resolve) => {
-      const modal = document.getElementById('vaultPassModal');
-      const input = document.getElementById('vaultPassInput');
-      const confWrap = document.getElementById('vaultPassConfirmWrap');
-      const confInput = document.getElementById('vaultPassConfirmInput');
-      const errEl = document.getElementById('vaultPassError');
+      const modal = byId('vaultPassModal');
+      const input = byId('vaultPassInput');
+      const confWrap = byId('vaultPassConfirmWrap');
+      const confInput = byId('vaultPassConfirmInput');
+      const errEl = byId('vaultPassError');
+      if (!modal || !input) { resolve(null); return; }
 
-      document.getElementById('vaultPassTitle').textContent = title;
-      document.getElementById('vaultPassDesc').textContent = desc;
+      byId('vaultPassTitle').textContent = title;
+      byId('vaultPassDesc').textContent = desc;
       input.value = '';
-      confInput.value = '';
-      confWrap.classList.toggle('hidden', !requireConfirm);
-      errEl.classList.add('hidden');
+      if (confInput) confInput.value = '';
+      if (confWrap) confWrap.classList.toggle('hidden', !requireConfirm);
+      if (errEl) errEl.classList.add('hidden');
       modal.classList.add('open');
       setTimeout(() => input.focus(), 50);
 
       const cleanup = () => {
         modal.classList.remove('open');
-        document.getElementById('btnVaultPassCancel').onclick = null;
-        document.getElementById('btnVaultPassSubmit').onclick = null;
+        onId('btnVaultPassCancel', 'onclick', null);
+        onId('btnVaultPassSubmit', 'onclick', null);
       };
 
-      document.getElementById('btnVaultPassCancel').onclick = () => { cleanup(); resolve(null); };
-      document.getElementById('btnVaultPassSubmit').onclick = () => {
+      onId('btnVaultPassCancel', 'onclick', () => { cleanup(); resolve(null); });
+      onId('btnVaultPassSubmit', 'onclick', () => {
         const p1 = input.value;
         if (!p1 || p1.length < 4) {
-          errEl.textContent = '4文字以上のパスワードを入力してください。';
-          errEl.classList.remove('hidden');
+          if (errEl) {
+            errEl.textContent = '4文字以上のパスワードを入力してください。';
+            errEl.classList.remove('hidden');
+          }
           return;
         }
-        if (requireConfirm && p1 !== confInput.value) {
-          errEl.textContent = '確認用のパスワードが一致しません。';
-          errEl.classList.remove('hidden');
+        if (requireConfirm && confInput && p1 !== confInput.value) {
+          if (errEl) {
+            errEl.textContent = '確認用のパスワードが一致しません。';
+            errEl.classList.remove('hidden');
+          }
           return;
         }
         cleanup();
         resolve(p1);
-      };
+      });
     });
   }
 
@@ -737,7 +829,8 @@
     if (res.expiredDeleted) {
       state.reports = [];
       state.selectedReportId = null;
-      showToast(`卒業時期（${Storage.formatDateWithWeekday(state.graduationDate)}）を越えたため保存データを自動削除しました。`);
+      const label = Storage.formatDateWithWeekday ? Storage.formatDateWithWeekday(state.graduationDate) : state.graduationDate;
+      showToast(`卒業時期（${label}）を越えたため保存データを自動削除しました。`);
     }
     if (state.saveMode === 'mode2' && state.sessionVaultPassword && state.vaultInfo) {
       if (vaultSyncTimer) clearTimeout(vaultSyncTimer);
@@ -748,7 +841,7 @@
   }
 
   async function applyGraduationDateChange(newDateStr) {
-    const norm = Storage.normalizeGradDate(newDateStr);
+    const norm = Storage.normalizeGradDate ? Storage.normalizeGradDate(newDateStr) : newDateStr;
     if (!norm) return;
     state.graduationDate = norm;
     persistReports();
@@ -792,9 +885,10 @@
   }
 
   async function checkAiStatus(autoPromptIfMissing = false) {
-    const st = document.getElementById('ollamaStatusText');
-    const model = document.getElementById('ollamaModelSelect').value;
-    st.textContent = '確認中...';
+    const st = byId('ollamaStatusText');
+    const modelSel = byId('ollamaModelSelect');
+    const model = modelSel ? modelSel.value : '';
+    if (st) st.textContent = '確認中...';
     try {
       const srvRes = await fetch(`${Config.API_BASE}/api/status`);
       if (srvRes.ok) {
@@ -810,7 +904,7 @@
           parts.push('Ollama停止中');
         }
 
-        st.textContent = parts.length ? `✓ ${parts.join(' / ')}` : '⚠ 読み取り用AIが未導入です';
+        if (st) st.textContent = parts.length ? `✓ ${parts.join(' / ')}` : '⚠ 読み取り用AIが未導入です';
 
         if (autoPromptIfMissing && !srv.ndlocr_available && !hasOllamaModel) {
           openInstallModal();
@@ -825,36 +919,45 @@
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       const has = (d.models || []).some((m) => m.name.startsWith(model));
-      st.textContent = has ? `✓ Ollama直接接続OK (${model})` : `⚠ Ollama接続OKだが「${model}」未取得`;
+      if (st) st.textContent = has ? `✓ Ollama直接接続OK (${model})` : `⚠ Ollama接続OKだが「${model}」未取得`;
     } catch {
-      st.textContent = '✕ 未接続（start_windows.bat から開くと自動導入できます）';
+      if (st) st.textContent = '✕ 未接続（start_windows.bat から開くと自動導入できます）';
     }
   }
 
   function openInstallModal() {
-    const model = document.getElementById('ollamaModelSelect').value;
+    const modelSel = byId('ollamaModelSelect');
+    const model = modelSel ? modelSel.value : 'qwen3-vl:2b-instruct';
     const srv = state.serverInfo;
-    document.getElementById('installOllamaLabel').textContent = `Ollama 用AIモデル（${model}）をインストール`;
-    const noteEl = document.getElementById('installOllamaNote');
+    const lbl = byId('installOllamaLabel');
+    if (lbl) lbl.textContent = `Ollama 用AIモデル（${model}）をインストール`;
+    const noteEl = byId('installOllamaNote');
     const radioOllama = document.querySelector('input[name="installTarget"][value="ollama_model"]');
     const radioNdlocr = document.querySelector('input[name="installTarget"][value="ndlocr"]');
 
-    if (srv && !srv.ollama_installed) {
-      noteEl.textContent = '※ このPCにはOllama本体が無いため、下の「CPU用OCR（NDLOCR-Lite）」がおすすめです。';
-      radioNdlocr.checked = true;
-    } else if (srv && srv.ollama_installed && !srv.ollama_available) {
-      noteEl.textContent = '※ 「はい、インストールする」を押すと Ollama を自動起動してからモデルを入れます。';
-      radioOllama.checked = true;
-    } else {
-      noteEl.textContent = '';
-      radioOllama.checked = true;
+    if (noteEl && radioOllama && radioNdlocr) {
+      if (srv && !srv.ollama_installed) {
+        noteEl.textContent = '※ このPCにはOllama本体が無いため、下の「CPU用OCR（NDLOCR-Lite）」がおすすめです。';
+        radioNdlocr.checked = true;
+      } else if (srv && srv.ollama_installed && !srv.ollama_available) {
+        noteEl.textContent = '※ 「はい、インストールする」を押すと Ollama を自動起動してからモデルを入れます。';
+        radioOllama.checked = true;
+      } else {
+        noteEl.textContent = '';
+        radioOllama.checked = true;
+      }
     }
 
-    document.getElementById('installProgressArea').classList.add('hidden');
-    document.getElementById('installErrorMsg').classList.add('hidden');
-    document.getElementById('btnInstallStart').disabled = false;
-    document.getElementById('btnInstallLater').disabled = false;
-    document.getElementById('installModal').classList.add('open');
+    const pArea = byId('installProgressArea');
+    const eMsg = byId('installErrorMsg');
+    const bStart = byId('btnInstallStart');
+    const bLater = byId('btnInstallLater');
+    const modal = byId('installModal');
+    if (pArea) pArea.classList.add('hidden');
+    if (eMsg) eMsg.classList.add('hidden');
+    if (bStart) bStart.disabled = false;
+    if (bLater) bLater.disabled = false;
+    if (modal) modal.classList.add('open');
   }
 
   function pollInstallStatus() {
@@ -863,23 +966,30 @@
       try {
         const res = await fetch(`${Config.API_BASE}/api/install/status`);
         const st = await res.json();
-        document.getElementById('installBar').style.width = `${st.percent || 5}%`;
-        document.getElementById('installStatusMsg').textContent = st.message || '処理中...';
+        const bar = byId('installBar');
+        const msg = byId('installStatusMsg');
+        if (bar) bar.style.width = `${st.percent || 5}%`;
+        if (msg) msg.textContent = st.message || '処理中...';
 
         if (!st.running) {
           clearInterval(state.installPollId);
           state.installPollId = null;
-          document.getElementById('btnInstallStart').disabled = false;
-          document.getElementById('btnInstallLater').disabled = false;
+          const bStart = byId('btnInstallStart');
+          const bLater = byId('btnInstallLater');
+          if (bStart) bStart.disabled = false;
+          if (bLater) bLater.disabled = false;
 
           if (st.done) {
-            document.getElementById('installModal').classList.remove('open');
+            const modal = byId('installModal');
+            if (modal) modal.classList.remove('open');
             showToast(st.message || 'インストールが完了しました！');
             await checkAiStatus(false);
           } else if (st.error) {
-            const errBox = document.getElementById('installErrorMsg');
-            errBox.textContent = `エラー: ${st.error}`;
-            errBox.classList.remove('hidden');
+            const errBox = byId('installErrorMsg');
+            if (errBox) {
+              errBox.textContent = `エラー: ${st.error}`;
+              errBox.classList.remove('hidden');
+            }
           }
         }
       } catch {}
@@ -972,8 +1082,10 @@
   }
 
   async function runAiOcr(base64Url) {
-    const mode = document.getElementById('aiEngineSelect').value;
-    const model = document.getElementById('ollamaModelSelect').value;
+    const modeEl = byId('aiEngineSelect');
+    const modelEl = byId('ollamaModelSelect');
+    const mode = modeEl ? modeEl.value : 'auto';
+    const model = modelEl ? modelEl.value : '';
 
     if (mode === 'direct_ollama') return await callDirectOllama(base64Url, model);
     if (mode === 'server_ndlocr' || mode === 'server_ollama') return await callBackendServer(base64Url, mode, model);
@@ -1147,39 +1259,45 @@
     });
   }
 
-  // --- イベント配線 ---
-  document.getElementById('btnDarkMode').onclick = () => {
+  // --- 安全なイベント配線（onId使用で道連れ停止を防止） ---
+  onId('btnDarkMode', 'onclick', () => {
     document.documentElement.classList.toggle('dark');
     localStorage.setItem(Config.KEY_DARK, String(document.documentElement.classList.contains('dark')));
     renderHeader();
-  };
-  document.getElementById('btnFontSize').onclick = () => {
+  });
+  onId('btnFontSize', 'onclick', () => {
     const order = ['standard', 'large', 'xlarge'];
     state.fontScale = order[(order.indexOf(state.fontScale) + 1) % order.length];
     applyFontScale(state.fontScale);
     renderHeader();
-  };
-  [1, 2, 3].forEach((n) => {
-    document.getElementById('stepBtn' + n).onclick = () => { state.step = n; renderAll(); };
   });
-  document.getElementById('btnBackTo1').onclick = () => { state.step = 1; renderAll(); };
-  document.getElementById('btnGoStep2From1').onclick = () => { state.step = 2; renderAll(); };
-  document.getElementById('btnGoStep3From2').onclick = () => { state.step = 3; renderAll(); };
+  [1, 2, 3].forEach((n) => onId('stepBtn' + n, 'onclick', () => { state.step = n; renderAll(); }));
+  onId('btnBackTo1', 'onclick', () => { state.step = 1; renderAll(); });
+  onId('btnGoStep2From1', 'onclick', () => { state.step = 2; renderAll(); });
+  onId('btnGoStep3From2', 'onclick', () => { state.step = 3; renderAll(); });
 
-  document.getElementById('btnCheckOllama').onclick = () => checkAiStatus(false);
-  document.getElementById('btnOpenInstallModal').onclick = () => openInstallModal();
-  document.getElementById('btnInstallLater').onclick = () => document.getElementById('installModal').classList.remove('open');
+  onId('btnCheckOllama', 'onclick', () => checkAiStatus(false));
+  onId('btnOpenInstallModal', 'onclick', () => openInstallModal());
+  onId('btnInstallLater', 'onclick', () => { const m = byId('installModal'); if (m) m.classList.remove('open'); });
 
-  document.getElementById('btnInstallStart').onclick = async () => {
-    const target = document.querySelector('input[name="installTarget"]:checked').value;
-    const model = document.getElementById('ollamaModelSelect').value;
+  onId('btnInstallStart', 'onclick', async () => {
+    const targetEl = document.querySelector('input[name="installTarget"]:checked');
+    const target = targetEl ? targetEl.value : 'ndlocr';
+    const modelSel = byId('ollamaModelSelect');
+    const model = modelSel ? modelSel.value : '';
 
-    document.getElementById('installErrorMsg').classList.add('hidden');
-    document.getElementById('installProgressArea').classList.remove('hidden');
-    document.getElementById('installBar').style.width = '5%';
-    document.getElementById('installStatusMsg').textContent = 'インストールを開始しています...';
-    document.getElementById('btnInstallStart').disabled = true;
-    document.getElementById('btnInstallLater').disabled = true;
+    const errBox = byId('installErrorMsg');
+    if (errBox) errBox.classList.add('hidden');
+    const pArea = byId('installProgressArea');
+    if (pArea) pArea.classList.remove('hidden');
+    const bar = byId('installBar');
+    if (bar) bar.style.width = '5%';
+    const msg = byId('installStatusMsg');
+    if (msg) msg.textContent = 'インストールを開始しています...';
+    const bStart = byId('btnInstallStart');
+    const bLater = byId('btnInstallLater');
+    if (bStart) bStart.disabled = true;
+    if (bLater) bLater.disabled = true;
 
     try {
       const res = await fetch(`${Config.API_BASE}/api/install`, {
@@ -1191,57 +1309,51 @@
       if (!res.ok) throw new Error(json.detail || `エラー (${res.status})`);
       pollInstallStatus();
     } catch (err) {
-      document.getElementById('btnInstallStart').disabled = false;
-      document.getElementById('btnInstallLater').disabled = false;
-      const errBox = document.getElementById('installErrorMsg');
-      errBox.textContent = `開始できませんでした: ${err.message}`;
-      errBox.classList.remove('hidden');
+      if (bStart) bStart.disabled = false;
+      if (bLater) bLater.disabled = false;
+      if (errBox) {
+        errBox.textContent = `開始できませんでした: ${err.message}`;
+        errBox.classList.remove('hidden');
+      }
     }
-  };
+  });
 
-  // QRコードモーダル
-  document.getElementById('btnOpenQrModal').onclick = async () => {
-    const modal = document.getElementById('qrModal');
-    const svgBox = document.getElementById('qrSvgBox');
-    const urlText = document.getElementById('qrUrlText');
-    const warnBox = document.getElementById('qrLanWarn');
+  onId('btnOpenQrModal', 'onclick', async () => {
+    const modal = byId('qrModal');
+    const svgBox = byId('qrSvgBox');
+    const urlText = byId('qrUrlText');
+    const warnBox = byId('qrLanWarn');
+    if (!modal || !svgBox) return;
     svgBox.innerHTML = '生成中...';
-    warnBox.classList.add('hidden');
+    if (warnBox) warnBox.classList.add('hidden');
     modal.classList.add('open');
 
     try {
       const res = await fetch(`${Config.API_BASE}/api/qr`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      urlText.textContent = data.camUrl;
-      if (data.svg) {
-        svgBox.innerHTML = data.svg;
-      } else {
-        svgBox.textContent = `QRコード表示エラー: ${data.qrError || 'qrcode未導入'}`;
-      }
+      if (urlText) urlText.textContent = data.camUrl;
+      if (data.svg) svgBox.innerHTML = data.svg;
+      else svgBox.textContent = `QRコード表示エラー: ${data.qrError || 'qrcode未導入'}`;
 
       const warns = [];
-      if (!data.lanMode) {
-        warns.push('現在「このPCのみ」モードで起動しています。スマホから繋ぐには start_windows_lan.bat から起動してください。');
-      }
-      if (!data.httpsActive) {
-        warns.push('HTTPS証明書が未設定のため HTTP で動いています。学校用スマホでライブカメラを使うには docs/HTTPS_SETUP.md の手順で証明書を作成してください。');
-      }
-      if (warns.length) {
+      if (!data.lanMode) warns.push('現在「このPCのみ」モードで起動しています。スマホから繋ぐには start_windows_lan.bat から起動してください。');
+      if (!data.httpsActive) warns.push('HTTPS証明書が未設定のため HTTP で動いています。学校用スマホでライブカメラを使うには docs/HTTPS_SETUP.md の手順で証明書を作成してください。');
+      if (warns.length && warnBox) {
         warnBox.innerHTML = warns.map((w) => Utils.escapeHtml(w)).join('<br>');
         warnBox.classList.remove('hidden');
       }
       startInboxPolling();
     } catch {
       svgBox.textContent = 'サーバー未接続';
-      urlText.textContent = '-';
-      warnBox.textContent = 'スマホ連携を使うには start_windows_lan.bat からアプリを起動してください。';
-      warnBox.classList.remove('hidden');
+      if (urlText) urlText.textContent = '-';
+      if (warnBox) {
+        warnBox.textContent = 'スマホ連携を使うには start_windows_lan.bat からアプリを起動してください。';
+        warnBox.classList.remove('hidden');
+      }
     }
-  };
-  document.getElementById('btnCloseQrModal').onclick = () => {
-    document.getElementById('qrModal').classList.remove('open');
-  };
+  });
+  onId('btnCloseQrModal', 'onclick', () => { const m = byId('qrModal'); if (m) m.classList.remove('open'); });
 
   function addImageFiles(files) {
     Array.from(files).filter((f) => f.type.startsWith('image/')).forEach((file) => {
@@ -1261,24 +1373,27 @@
     });
   }
 
-  document.getElementById('btnSelectFiles').onclick = () => document.getElementById('fileInput').click();
-  document.getElementById('fileInput').onchange = (e) => {
+  onId('btnSelectFiles', 'onclick', () => { const fi = byId('fileInput'); if (fi) fi.click(); });
+  onId('fileInput', 'onchange', (e) => {
     if (e.target.files.length) addImageFiles(e.target.files);
     e.target.value = '';
-  };
+  });
 
-  document.getElementById('btnOpenCamera').onclick = async () => {
+  onId('btnOpenCamera', 'onclick', async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      document.getElementById('cameraFileInput').click();
+      const cfi = byId('cameraFileInput');
+      if (cfi) cfi.click();
       return;
     }
     state.cameraShotCount = 0;
-    document.getElementById('cameraCapturedCount').textContent = '今回の撮影：0枚';
-    document.getElementById('cameraModal').classList.add('open');
+    const cc = byId('cameraCapturedCount');
+    if (cc) cc.textContent = '今回の撮影：0枚';
+    const cm = byId('cameraModal');
+    if (cm) cm.classList.add('open');
     await startCamera(false);
-  };
+  });
 
-  document.getElementById('btnSwitchCamera').onclick = async () => {
+  onId('btnSwitchCamera', 'onclick', async () => {
     if (state.cameraDevices.length >= 2) {
       state.cameraDeviceIdx = (state.cameraDeviceIdx + 1) % state.cameraDevices.length;
       await startCamera(true);
@@ -1286,10 +1401,11 @@
       state.cameraFacing = state.cameraFacing === 'environment' ? 'user' : 'environment';
       await startCamera(false);
     }
-  };
+  });
 
-  document.getElementById('btnCapturePhoto').onclick = () => {
-    const video = document.getElementById('cameraVideo');
+  onId('btnCapturePhoto', 'onclick', () => {
+    const video = byId('cameraVideo');
+    if (!video) return;
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (!vw || !vh) {
@@ -1299,8 +1415,7 @@
     const cv = document.createElement('canvas');
     cv.width = vw;
     cv.height = vh;
-    const ctx = cv.getContext('2d');
-    ctx.drawImage(video, 0, 0, vw, vh);
+    cv.getContext('2d').drawImage(video, 0, 0, vw, vh);
 
     state.cameraShotCount += 1;
     const timeStr = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
@@ -1312,94 +1427,110 @@
     };
     state.stagedDocs.push(doc);
     if (!state.selectedStagedId) state.selectedStagedId = doc.id;
-    document.getElementById('cameraCapturedCount').textContent = `今回の撮影：${state.cameraShotCount}枚`;
+    const cc = byId('cameraCapturedCount');
+    if (cc) cc.textContent = `今回の撮影：${state.cameraShotCount}枚`;
     showToast(`${state.cameraShotCount}枚目を撮影して追加しました。`);
     renderStep1();
-  };
+  });
 
-  document.getElementById('btnCloseCamera').onclick = closeCameraModal;
-  document.getElementById('btnFallbackNativeCamera').onclick = () => {
+  onId('btnCloseCamera', 'onclick', closeCameraModal);
+  onId('btnFallbackNativeCamera', 'onclick', () => {
     closeCameraModal();
-    document.getElementById('cameraFileInput').click();
-  };
-  document.getElementById('cameraFileInput').onchange = (e) => {
+    const cfi = byId('cameraFileInput');
+    if (cfi) cfi.click();
+  });
+  onId('cameraFileInput', 'onchange', (e) => {
     if (e.target.files.length) addImageFiles(e.target.files);
     e.target.value = '';
-  };
+  });
   window.addEventListener('beforeunload', stopCamera);
 
-  const openEncryptedPicker = () => document.getElementById('resumeFileInput').click();
-  document.getElementById('btnResumeFile').onclick = openEncryptedPicker;
-  document.getElementById('btnImportEncrypted').onclick = openEncryptedPicker;
-  document.getElementById('resumeFileInput').onchange = (e) => {
+  const openEncryptedPicker = () => { const rfi = byId('resumeFileInput'); if (rfi) rfi.click(); };
+  onId('btnResumeFile', 'onclick', openEncryptedPicker);
+  onId('btnImportEncrypted', 'onclick', openEncryptedPicker);
+  onId('resumeFileInput', 'onchange', (e) => {
     const file = e.target.files && e.target.files[0];
     if (file) loadEncryptedUploadedFile(file);
     e.target.value = '';
-  };
-  document.getElementById('btnResumeVaultFrom1').onclick = loadFromVaultFlow;
+  });
+  onId('btnResumeVaultFrom1', 'onclick', loadFromVaultFlow);
 
-  const dz = document.getElementById('dropZone');
-  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
-  dz.ondragleave = () => dz.classList.remove('dragover');
-  dz.ondrop = (e) => {
-    e.preventDefault();
-    dz.classList.remove('dragover');
-    if (e.dataTransfer.files.length) addImageFiles(e.dataTransfer.files);
-  };
+  const dz = byId('dropZone');
+  if (dz) {
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('dragover'); };
+    dz.ondragleave = () => dz.classList.remove('dragover');
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      if (e.dataTransfer.files.length) addImageFiles(e.dataTransfer.files);
+    };
+  }
 
-  document.getElementById('btnLoadSamples').onclick = () => {
+  onId('btnLoadSamples', 'onclick', () => {
     state.stagedDocs = MaskEditor.createSampleDocs();
     state.selectedStagedId = state.stagedDocs[0].id;
     renderAll();
     showToast('架空サンプル書類（3名分）を用意しました。');
-  };
+  });
   document.querySelectorAll('.approval-chk').forEach((c) => { c.onchange = updateApprovalState; });
 
-  MaskEditor.initMaskSurface({
-    surfaceEl: document.getElementById('maskSurface'),
-    draftBoxEl: document.getElementById('maskDraftBox'),
-    getIsMaskMode: () => state.isMaskMode,
-    getSelectedDoc: () => state.stagedDocs.find((d) => d.id === state.selectedStagedId),
-    onChanged: renderStep1,
-  });
+  const maskSurfaceEl = byId('maskSurface');
+  const maskDraftEl = byId('maskDraftBox');
+  if (maskSurfaceEl && maskDraftEl) {
+    MaskEditor.initMaskSurface({
+      surfaceEl: maskSurfaceEl,
+      draftBoxEl: maskDraftEl,
+      getIsMaskMode: () => state.isMaskMode,
+      getSelectedDoc: () => state.stagedDocs.find((d) => d.id === state.selectedStagedId),
+      onChanged: renderStep1,
+    });
+  }
 
-  document.getElementById('btnToggleMask').onclick = () => { state.isMaskMode = !state.isMaskMode; renderStep1(); };
-  document.getElementById('btnUndoMask').onclick = () => {
+  onId('btnToggleMask', 'onclick', () => { state.isMaskMode = !state.isMaskMode; renderStep1(); });
+  onId('btnUndoMask', 'onclick', () => {
     const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId);
     if (cur && cur.redactions.length) { cur.redactions.pop(); renderStep1(); }
-  };
-  document.getElementById('btnClearMask').onclick = () => {
+  });
+  onId('btnClearMask', 'onclick', () => {
     const cur = state.stagedDocs.find((d) => d.id === state.selectedStagedId);
     if (cur) { cur.redactions = []; renderStep1(); }
-  };
+  });
 
-  document.getElementById('btnStartOcr').onclick = async () => {
+  onId('btnStartOcr', 'onclick', async () => {
     if (state.stagedDocs.length === 0) return;
-    const modal = document.getElementById('progressModal');
-    modal.classList.add('open');
+    const modal = byId('progressModal');
+    if (modal) modal.classList.add('open');
     state.elapsed = 0;
-    document.getElementById('progTimer').textContent = '経過時間: 0秒';
+    const pTimer = byId('progTimer');
+    if (pTimer) pTimer.textContent = '経過時間: 0秒';
     state.timerId = setInterval(() => {
       state.elapsed++;
-      document.getElementById('progTimer').textContent = `経過時間: ${state.elapsed}秒`;
+      if (pTimer) pTimer.textContent = `経過時間: ${state.elapsed}秒`;
     }, 1000);
 
     let fallbackWarn = '';
     const added = [];
     for (let i = 0; i < state.stagedDocs.length; i++) {
       const doc = state.stagedDocs[i];
-      document.getElementById('progCountText').textContent = `全 ${state.stagedDocs.length}件中 ${i + 1}件目を処理中`;
-      document.getElementById('progBar').style.width = `${Math.round(((i + 0.2) / state.stagedDocs.length) * 100)}%`;
-      document.getElementById('progStageText').textContent = '画像を軽量化しています...';
-      document.getElementById('mini1').textContent = '⏳ 1. 画像の軽量化・黒塗り反映';
-      document.getElementById('mini2').textContent = '○ 2. ローカルAI 文字読み取り';
-      document.getElementById('mini3').textContent = '○ 3. 項目整理・要確認チェック';
+      const pc = byId('progCountText');
+      const pb = byId('progBar');
+      const ps = byId('progStageText');
+      const m1 = byId('mini1');
+      const m2 = byId('mini2');
+      const m3 = byId('mini3');
+
+      if (pc) pc.textContent = `全 ${state.stagedDocs.length}件中 ${i + 1}件目を処理中`;
+      if (pb) pb.style.width = `${Math.round(((i + 0.2) / state.stagedDocs.length) * 100)}%`;
+      if (ps) ps.textContent = '画像を軽量化しています...';
+      if (m1) m1.textContent = '⏳ 1. 画像の軽量化・黒塗り反映';
+      if (m2) m2.textContent = '○ 2. ローカルAI 文字読み取り';
+      if (m3) m3.textContent = '○ 3. 項目整理・要確認チェック';
 
       const imgUrl = await MaskEditor.prepareImage(doc.rawDataUrl, doc.redactions);
-      document.getElementById('mini1').textContent = '✓ 1. 画像の軽量化・黒塗り反映';
-      document.getElementById('mini2').textContent = '⏳ 2. ローカルAI で読み取り中...';
-      document.getElementById('progBar').style.width = `${Math.round(((i + 0.55) / state.stagedDocs.length) * 100)}%`;
-      document.getElementById('progStageText').textContent = 'AIが文字を読み取っています...';
+      if (m1) m1.textContent = '✓ 1. 画像の軽量化・黒塗り反映';
+      if (m2) m2.textContent = '⏳ 2. ローカルAI で読み取り中...';
+      if (pb) pb.style.width = `${Math.round(((i + 0.55) / state.stagedDocs.length) * 100)}%`;
+      if (ps) ps.textContent = 'AIが文字を読み取っています...';
 
       let raw = {}, msg = '';
       try {
@@ -1409,33 +1540,37 @@
         fallbackWarn = msg;
       }
 
-      document.getElementById('mini2').textContent = '✓ 2. ローカルAI 文字読み取り';
-      document.getElementById('mini3').textContent = '✓ 3. 項目整理・要確認チェック';
-      document.getElementById('progBar').style.width = `${Math.round(((i + 1) / state.stagedDocs.length) * 100)}%`;
+      if (m2) m2.textContent = '✓ 2. ローカルAI 文字読み取り';
+      if (m3) m3.textContent = '✓ 3. 項目整理・要確認チェック';
+      if (pb) pb.style.width = `${Math.round(((i + 1) / state.stagedDocs.length) * 100)}%`;
       added.push(normalizeReport(raw, doc, imgUrl, msg));
     }
 
     clearInterval(state.timerId);
-    modal.classList.remove('open');
+    if (modal) modal.classList.remove('open');
     state.reports.push(...added);
     state.selectedReportId = added[0]?.id || state.selectedReportId;
     state.stagedDocs = [];
     state.selectedStagedId = null;
     persistReports();
 
-    const b1 = document.getElementById('step1Banner');
-    if (fallbackWarn) {
-      b1.textContent = `一部または全部でAIに接続できなかったため手入力確認モードで開きました（${fallbackWarn}）`;
-      b1.classList.remove('hidden');
-    } else b1.classList.add('hidden');
+    const b1 = byId('step1Banner');
+    if (b1) {
+      if (fallbackWarn) {
+        b1.textContent = `一部または全部でAIに接続できなかったため手入力確認モードで開きました（${fallbackWarn}）`;
+        b1.classList.remove('hidden');
+      } else {
+        b1.classList.add('hidden');
+      }
+    }
 
     state.step = 2;
     renderAll();
     showToast(`${added.length}件の書類を読み取りました。原本と見比べて確認してください。`);
-  };
+  });
 
   const bindField = (id, fn, fieldKey) => {
-    document.getElementById(id).oninput = (e) => {
+    onId(id, 'oninput', (e) => {
       const rep = state.reports.find((r) => r.id === state.selectedReportId);
       if (rep) {
         fn(rep, e.target.value);
@@ -1445,11 +1580,11 @@
         refreshStep2Warnings(rep);
         persistReports();
       }
-    };
+    });
   };
   bindField('f_name', (r, v) => { r.studentInfo.name = v; }, 'studentInfo.name');
   bindField('f_nameKana', (r, v) => { r.studentInfo.nameKana = v; }, 'studentInfo.nameKana');
-  document.getElementById('f_nameKana').onblur = (e) => {
+  onId('f_nameKana', 'onblur', (e) => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (rep) {
       const converted = toKatakana(e.target.value);
@@ -1458,11 +1593,11 @@
       refreshStep2Warnings(rep);
       persistReports();
     }
-  };
+  });
   bindField('f_birthDate', (r, v) => { r.studentInfo.birthDate = v; }, 'studentInfo.birthDate');
   bindField('f_middleSchoolName', (r, v) => { r.studentInfo.middleSchoolName = v; }, 'studentInfo.middleSchoolName');
   bindField('f_examNumber', (r, v) => { r.studentInfo.examNumber = v; }, 'studentInfo.examNumber');
-  document.getElementById('f_gender').onchange = (e) => {
+  onId('f_gender', 'onchange', (e) => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (rep) {
       rep.studentInfo.gender = e.target.value;
@@ -1471,37 +1606,30 @@
       refreshStep2Warnings(rep);
       persistReports();
     }
-  };
+  });
   bindField('f_club', (r, v) => { r.activities.clubActivity = v; }, 'activities.clubActivity');
   bindField('f_council', (r, v) => { r.activities.studentCouncil = v; }, 'activities.studentCouncil');
   bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; }, 'remarks.recommendationReason');
   bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; }, 'remarks.comprehensiveNotes');
 
-  // 原本画像の拡大・縮小・200%・実回転
-  document.getElementById('btnZoomIn').onclick = () => {
+  onId('btnZoomIn', 'onclick', () => {
     state.zoom = Math.min(4.0, Math.round((state.zoom + 0.25) * 100) / 100);
     applyVerifyZoomStyle();
-  };
-  document.getElementById('btnZoomOut').onclick = () => {
+  });
+  onId('btnZoomOut', 'onclick', () => {
     state.zoom = Math.max(0.5, Math.round((state.zoom - 0.25) * 100) / 100);
     applyVerifyZoomStyle();
-  };
-  document.getElementById('btnZoomReset').onclick = () => {
-    state.zoom = 1;
-    applyVerifyZoomStyle();
-  };
-  document.getElementById('btnZoom200').onclick = () => {
-    state.zoom = 2;
-    applyVerifyZoomStyle();
-  };
-  document.getElementById('btnRotate').onclick = async () => {
+  });
+  onId('btnZoomReset', 'onclick', () => { state.zoom = 1; applyVerifyZoomStyle(); });
+  onId('btnZoom200', 'onclick', () => { state.zoom = 2; applyVerifyZoomStyle(); });
+  onId('btnRotate', 'onclick', async () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (!rep || !rep.imageDataUrl) return;
     try {
       rep.imageDataUrl = await rotateDataUrl90(rep.imageDataUrl);
       renderStep2();
     } catch {}
-  };
+  });
 
   const handleConfirmReport = () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
@@ -1530,9 +1658,8 @@
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  document.getElementById('btnConfirmReport').onclick = handleConfirmReport;
-  const btnBottom = document.getElementById('btnConfirmReportBottom');
-  if (btnBottom) btnBottom.onclick = handleConfirmReport;
+  onId('btnConfirmReport', 'onclick', handleConfirmReport);
+  onId('btnConfirmReportBottom', 'onclick', handleConfirmReport);
 
   document.querySelectorAll('input[name="saveMode"]').forEach((radio) => {
     radio.onchange = () => {
@@ -1542,7 +1669,7 @@
     };
   });
 
-  document.getElementById('btnExportEncrypted').onclick = async () => {
+  onId('btnExportEncrypted', 'onclick', async () => {
     if (!state.reports.length) { alert('保存する名簿データがありません。'); return; }
     const pass = await askPassword({
       title: '暗号化ファイル (.sgansho) を保存',
@@ -1556,9 +1683,9 @@
     } catch (err) {
       alert(`保存エラー：\n${err.message}`);
     }
-  };
+  });
 
-  document.getElementById('btnVaultSaveNow').onclick = async () => {
+  onId('btnVaultSaveNow', 'onclick', async () => {
     if (!state.vaultInfo) {
       alert('専用フォルダ保存を使うには start_windows.bat（または start_mac.command）からアプリを開いてください。');
       return;
@@ -1573,19 +1700,16 @@
     try {
       state.sessionVaultPassword = pass;
       const res = await saveToVault(pass);
-      if (res.expiredDeleted) {
-        showToast('卒業時期が過去のため保存せず削除しました。');
-      } else {
-        showToast('専用ローカルフォルダへ暗号化保存しました（以降この画面を開いている間は自動更新されます）。');
-      }
+      if (res.expiredDeleted) showToast('卒業時期が過去のため保存せず削除しました。');
+      else showToast('専用ローカルフォルダへ暗号化保存しました（以降この画面を開いている間は自動更新されます）。');
     } catch (err) {
       alert(`保存に失敗しました：\n${err.message}`);
     }
-  };
+  });
 
-  document.getElementById('btnVaultLoadNow').onclick = loadFromVaultFlow;
+  onId('btnVaultLoadNow', 'onclick', loadFromVaultFlow);
 
-  document.getElementById('btnVaultDeleteNow').onclick = async () => {
+  onId('btnVaultDeleteNow', 'onclick', async () => {
     if (!state.vaultInfo) return;
     if (!confirm('専用ローカルフォルダ内の暗号化ファイルを削除しますか？')) return;
     try {
@@ -1596,21 +1720,19 @@
     } catch (err) {
       alert(`削除に失敗しました: ${err.message}`);
     }
-  };
+  });
 
-  document.getElementById('graduationDate').onchange = (e) => {
-    applyGraduationDateChange(e.target.value);
-  };
-  document.getElementById('graduationWeekdaySelect').onchange = (e) => {
+  onId('graduationDate', 'onchange', (e) => applyGraduationDateChange(e.target.value));
+  onId('graduationWeekdaySelect', 'onchange', (e) => {
     const shifted = Storage.shiftDateToWeekdayInSameWeek(state.graduationDate, e.target.value);
     applyGraduationDateChange(shifted);
-  };
-  document.getElementById('btnGradTestYesterday').onclick = () => {
+  });
+  onId('btnGradTestYesterday', 'onclick', () => {
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
     applyGraduationDateChange(Storage.toYmd(yesterday));
-  };
+  });
 
-  document.getElementById('searchInput').oninput = (e) => { state.searchTerm = e.target.value; renderStep3(); };
+  onId('searchInput', 'oninput', (e) => { state.searchTerm = e.target.value; renderStep3(); });
   document.querySelectorAll('.filter-btn').forEach((btn) => {
     btn.onclick = () => {
       state.filterMode = btn.getAttribute('data-filter');
@@ -1619,40 +1741,41 @@
     };
   });
 
-  document.getElementById('btnExportXlsx').onclick = () => {
+  onId('btnExportXlsx', 'onclick', () => {
     if (!state.reports.length) return;
     Exporter.exportXlsx(state.reports);
     showToast('Excel名簿（.xlsx）をダウンロードしました。');
-  };
-  document.getElementById('btnExportCsv').onclick = () => {
+  });
+  onId('btnExportCsv', 'onclick', () => {
     if (!state.reports.length) return;
     Exporter.exportCsv(state.reports);
     showToast('CSVファイルをダウンロードしました。');
-  };
-  document.getElementById('btnExportJson').onclick = () => {
+  });
+  onId('btnExportJson', 'onclick', () => {
     if (!state.reports.length) return;
     Exporter.exportJson(state.reports, state.graduationDate);
     showToast('JSONファイルをダウンロードしました。');
-  };
+  });
 
-  const openPurge = () => document.getElementById('purgeModal').classList.add('open');
-  document.getElementById('btnPurgeOpen').onclick = openPurge;
-  document.getElementById('btnPurgeStep3').onclick = openPurge;
-  document.getElementById('btnCancelPurge').onclick = () => document.getElementById('purgeModal').classList.remove('open');
+  const openPurge = () => { const m = byId('purgeModal'); if (m) m.classList.add('open'); };
+  onId('btnPurgeOpen', 'onclick', openPurge);
+  onId('btnPurgeStep3', 'onclick', openPurge);
+  onId('btnCancelPurge', 'onclick', () => { const m = byId('purgeModal'); if (m) m.classList.remove('open'); });
 
-  // 写真だけすべて消去（確認済み名簿のテキストデータは残す）
-  document.getElementById('btnPurgePhotosOnly').onclick = async () => {
+  onId('btnPurgePhotosOnly', 'onclick', async () => {
     state.stagedDocs = [];
     state.selectedStagedId = null;
     state.reports.forEach((r) => { r.imageDataUrl = ''; });
     await fetch(`${Config.API_BASE}/api/inbox`, { method: 'DELETE' }).catch(() => {});
-    document.getElementById('purgeModal').classList.remove('open');
+    const m = byId('purgeModal');
+    if (m) m.classList.remove('open');
     renderAll();
     showToast('読み込んだ原本写真をすべて消去しました（文字の名簿データは残っています）。');
-  };
+  });
 
-  document.getElementById('btnConfirmPurge').onclick = async () => {
-    const alsoVault = document.getElementById('chkPurgeVault').checked;
+  onId('btnConfirmPurge', 'onclick', async () => {
+    const chk = document.getElementById('chkPurgeVault');
+    const alsoVault = chk ? chk.checked : true;
     state.stagedDocs = [];
     state.selectedStagedId = null;
     state.reports = [];
@@ -1666,11 +1789,12 @@
       await refreshVaultInfo();
     }
 
-    document.getElementById('purgeModal').classList.remove('open');
+    const m = byId('purgeModal');
+    if (m) m.classList.remove('open');
     state.step = 1;
     renderAll();
     showToast(alsoVault ? 'すべての写真・データと専用ローカルフォルダのファイルを消去しました。' : 'アプリ内のすべての写真とデータを消去しました。');
-  };
+  });
 
   // --- 初期化 ---
   applyFontScale(state.fontScale);
@@ -1679,7 +1803,8 @@
   state.reports = loaded.reports;
   if (state.reports.length > 0) state.selectedReportId = state.reports[0].id;
   if (loaded.expiredDeleted) {
-    showToast(`卒業時期（${Storage.formatDateWithWeekday(state.graduationDate)}）を経過していたため保存データを自動削除しました。`);
+    const label = Storage.formatDateWithWeekday ? Storage.formatDateWithWeekday(state.graduationDate) : state.graduationDate;
+    showToast(`卒業時期（${label}）を経過していたため保存データを自動削除しました。`);
   }
   renderAll();
   checkAiStatus(true);
@@ -1690,4 +1815,13 @@
       applyGraduationDateChange(state.graduationDate);
     }
   }, 60000);
+
+  // もし index.html 側に不足している要素があれば、止まらずに警告だけ表示する
+  if (missingIds.length > 0) {
+    const banner = document.getElementById('step1Banner');
+    if (banner) {
+      banner.textContent = `【確認】index.html の一部（${missingIds.slice(0, 5).join(', ')}）が古い可能性があります。最新の index.html を保存して Ctrl+Shift+R で更新してください。`;
+      banner.classList.remove('hidden');
+    }
+  }
 })();
