@@ -1,1 +1,4 @@
-
+# ローカルHTTPS用の証明書・秘密鍵はGitHubに上げない
+certs/
+*.pem
+*.key
