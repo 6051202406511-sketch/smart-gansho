@@ -2,4 +2,4 @@ fastapi>=0.115.0
 uvicorn>=0.32.0
 python-multipart>=0.0.12
 requests>=2.32.0
-ndlocr-lite
+qrcode>=7.4.2
