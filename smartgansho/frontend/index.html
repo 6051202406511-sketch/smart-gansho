@@ -25,7 +25,7 @@
       <div class="toolbar-btns">
         <button id="btnFontSize" type="button" class="btn">文字サイズ: 標準</button>
         <button id="btnDarkMode" type="button" class="btn">ダークモード</button>
-        <button id="btnPurgeOpen" type="button" class="btn btn-danger">作業終了（全データ消去）</button>
+        <button id="btnPurgeOpen" type="button" class="btn btn-danger">作業終了（写真・データ消去）</button>
       </div>
     </div>
 
@@ -80,10 +80,11 @@
       <input id="cameraFileInput" type="file" accept="image/*" capture="environment" class="hidden" />
       <input id="resumeFileInput" type="file" accept=".sgansho,.json" class="hidden" />
       <h2 style="margin-top:0;">調査書・生徒報告書・入学願書を入れてください</h2>
-      <p style="color:var(--muted); font-size:0.9rem;">画像（JPEG / PNG / WebP）をここにドラッグ＆ドロップするか、カメラ撮影・ファイル選択をしてください。</p>
+      <p style="color:var(--muted);">画像をここにドラッグ＆ドロップするか、スマホ連携QRコード・PCカメラ・ファイル選択をしてください。</p>
       <div class="drop-actions">
+        <button id="btnOpenQrModal" type="button" class="btn btn-primary">📱 スマホで撮ってPCに送る（QR）</button>
         <button id="btnSelectFiles" type="button" class="btn btn-primary">書類の写真を選ぶ</button>
-        <button id="btnOpenCamera" type="button" class="btn btn-primary">📷 カメラで撮影</button>
+        <button id="btnOpenCamera" type="button" class="btn">📷 PCカメラで撮影</button>
         <button id="btnLoadSamples" type="button" class="btn">サンプル書類で試す（3名分）</button>
         <button id="btnResumeFile" type="button" class="btn">暗号化ファイルから再開</button>
         <button id="btnResumeVaultFrom1" type="button" class="btn hidden">専用フォルダから再開</button>
@@ -95,7 +96,7 @@
       <div class="staging-head">
         <div>
           <strong id="stagedTitle">読み取り前の準備・黒塗りマスキング</strong>
-          <div style="font-size:0.8rem; color:var(--muted);">不要箇所をマウスでなぞって黒塗りし、下の3項目にチェックを入れてから開始してください。</div>
+          <div style="font-size:0.88rem; color:var(--muted);">不要箇所をマウスでなぞって黒塗りし、下の3項目にチェックを入れてから開始してください。</div>
         </div>
         <button id="btnStartOcr" type="button" class="btn btn-success" disabled>読み取り開始</button>
       </div>
@@ -118,7 +119,7 @@
             <button id="btnToggleMask" type="button" class="btn btn-primary">黒塗りで隠す（入）</button>
             <button id="btnUndoMask" type="button" class="btn">1つ戻す</button>
             <button id="btnClearMask" type="button" class="btn">黒塗りをすべて消す</button>
-            <span style="font-size:0.75rem; color:var(--muted);">※送信前に長辺1280pxへ自動軽量化</span>
+            <span style="font-size:0.84rem; color:var(--muted);">※送信前に長辺1600pxで自動補正</span>
           </div>
           <div class="mask-stage-bg">
             <div id="maskSurface" class="mask-wrap" style="cursor:crosshair;">
@@ -150,20 +151,27 @@
       <div class="grid-2">
         <div class="card">
           <div class="verify-img-head">
-            <strong>原本画像（見比べ用）</strong>
-            <div style="display:flex; gap:6px;">
-              <button id="btnZoomOut" type="button" class="btn">縮小</button>
+            <div>
+              <strong>原本画像（見比べ用）</strong>
+              <span id="zoomPercentLabel" style="margin-left:8px; font-weight:800; color:var(--primary);">100%</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <button id="btnZoomOut" type="button" class="btn">− 縮小</button>
               <button id="btnZoomReset" type="button" class="btn">100%</button>
-              <button id="btnZoomIn" type="button" class="btn">拡大</button>
-              <button id="btnRotate" type="button" class="btn">回転</button>
+              <button id="btnZoomIn" type="button" class="btn">＋ 拡大</button>
+              <button id="btnZoom200" type="button" class="btn">200%</button>
+              <button id="btnRotate" type="button" class="btn">↻ 回転</button>
             </div>
           </div>
-          <div class="verify-img-box">
-            <img id="verifyImage" alt="原本" style="max-width:100%; transition:transform 0.15s;" />
-            <p id="verifyNoImage" class="hidden" style="color:var(--muted); padding:40px 10px; font-size:0.85rem;">
-              再読込されたテキストデータのため、元画像は保持されていません（セキュリティ方針）。
+          <div id="verifyImgBox" class="verify-img-box">
+            <img id="verifyImage" alt="原本" />
+            <p id="verifyNoImage" class="hidden" style="color:var(--muted); padding:40px 10px;">
+              作業終了または再読込されたテキストデータのため、元画像は消去されています（セキュリティ方針）。
             </p>
           </div>
+          <p style="font-size:0.84rem; color:var(--muted); margin:6px 0 0;">
+            ※ 拡大したあと画像の上をドラッグすると上下左右に動かせます（作業終了を押すまで見返せます）。
+          </p>
         </div>
 
         <div class="card">
@@ -211,15 +219,15 @@
             <div class="field" data-f="activities.studentCouncil"><label>生徒会・資格等</label><input id="f_council" /></div>
           </div>
           <div class="field" data-f="remarks.recommendationReason" style="margin-top:10px;">
-            <label>志望理由・推薦理由</label><textarea id="f_reason" rows="2"></textarea>
+            <label>志望理由・推薦理由</label><textarea id="f_reason" rows="3"></textarea>
           </div>
           <div class="field" data-f="remarks.comprehensiveNotes" style="margin-top:10px;">
-            <label>総合所見・特記事項</label><textarea id="f_notes" rows="2"></textarea>
+            <label>総合所見・特記事項</label><textarea id="f_notes" rows="3"></textarea>
           </div>
 
-          <details id="rawOcrDetails" style="margin-top:12px; font-size:0.82rem; color:var(--muted);">
+          <details id="rawOcrDetails" style="margin-top:12px; font-size:0.88rem; color:var(--muted);">
             <summary style="cursor:pointer; font-weight:700;">AIが読み取った原文テキストを確認する（照合用）</summary>
-            <pre id="rawOcrPre" style="white-space:pre-wrap; background:var(--card-sub); padding:10px; border-radius:6px; margin-top:6px; max-height:180px; overflow:auto; color:var(--text);"></pre>
+            <pre id="rawOcrPre" style="white-space:pre-wrap; background:var(--card-sub); padding:10px; border-radius:6px; margin-top:6px; max-height:200px; overflow:auto; color:var(--text);"></pre>
           </details>
 
           <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
@@ -235,25 +243,25 @@
     <div class="card step3-topbar">
       <div>
         <h2 style="margin:0 0 4px;">名簿出力・作業終了</h2>
-        <div id="exportSummary" style="font-size:0.85rem; color:var(--muted);"></div>
+        <div id="exportSummary" style="font-size:0.92rem; color:var(--muted);"></div>
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <button id="btnExportXlsx" type="button" class="btn btn-success">Excel (.xlsx)</button>
         <button id="btnExportCsv" type="button" class="btn">CSV (.csv)</button>
         <button id="btnExportJson" type="button" class="btn">JSON (.json)</button>
-        <button id="btnPurgeStep3" type="button" class="btn btn-danger">全データ消去</button>
+        <button id="btnPurgeStep3" type="button" class="btn btn-danger">作業終了（写真・データ消去）</button>
       </div>
     </div>
 
     <div class="card">
-      <h3 style="margin:0 0 10px; font-size:1rem;">名簿の保存方式を選ぶ（両方から選択できます）</h3>
+      <h3 style="margin:0 0 10px; font-size:1.05rem;">名簿の保存方式を選ぶ（両方から選択できます）</h3>
       <div style="display:grid; grid-template-columns:1fr; gap:10px;">
         <label class="check-box" style="align-items:flex-start;">
           <input type="radio" name="saveMode" value="mode1" checked />
           <div style="flex:1;">
             <strong>【第1位・推奨】作業中のみ一時保持し、指定場所へ暗号化ファイル保存 → 作業後に全消去</strong>
-            <div style="font-size:0.78rem; color:var(--muted); font-weight:normal; margin-top:2px;">
-              共有パソコンでも安心です。校内専用フォルダや暗号化USBにパスワード付きファイル（.sgansho）として保存し、終わったら「全データ消去」で画面を空にできます。
+            <div style="font-size:0.86rem; color:var(--muted); font-weight:normal; margin-top:2px;">
+              共有パソコンでも安心です。校内専用フォルダや暗号化USBにパスワード付きファイル（.sgansho）として保存し、終わったら「作業終了」で写真を消せます。
             </div>
             <div id="mode1Panel" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
               <button id="btnExportEncrypted" type="button" class="btn btn-primary">暗号化ファイル (.sgansho) で保存</button>
@@ -266,14 +274,14 @@
           <input type="radio" name="saveMode" value="mode2" />
           <div style="flex:1;">
             <strong>【第2位・専用PC向け】OSの専用ローカル領域（クラウド同期外）に暗号化して自動保存</strong>
-            <div style="font-size:0.78rem; color:var(--muted); font-weight:normal; margin-top:2px;">
+            <div style="font-size:0.86rem; color:var(--muted); font-weight:normal; margin-top:2px;">
               OneDrive等のクラウドに同期されない、ログイン本人専用のローカル領域に暗号化して保存します（卒業時期を越えるとファイルも自動削除されます）。
             </div>
             <div id="mode2Panel" style="margin-top:8px; background:var(--card-sub); padding:10px; border-radius:8px;">
-              <div style="font-size:0.78rem; margin-bottom:6px;">
+              <div style="font-size:0.86rem; margin-bottom:6px;">
                 保存先：<code id="vaultPathText">（サーバー起動時に表示されます）</code>
               </div>
-              <div id="vaultStatusText" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;">未確認</div>
+              <div id="vaultStatusText" style="font-size:0.86rem; color:var(--muted); margin-bottom:8px;">未確認</div>
               <div style="display:flex; flex-wrap:wrap; gap:8px;">
                 <button id="btnVaultSaveNow" type="button" class="btn btn-primary">合言葉を設定して暗号化保存</button>
                 <button id="btnVaultLoadNow" type="button" class="btn">専用フォルダから復元</button>
@@ -288,13 +296,13 @@
     <div class="banner-info grad-banner">
       <div>
         <strong>卒業時期（年月日・曜日）による自動削除設定</strong><br />
-        <span style="font-size:0.8rem;">指定した日の翌日 0:00 を過ぎると、ブラウザ内および専用フォルダ内のデータを自動削除します。</span>
-        <div id="graduationWeekdayLabel" style="font-size:0.85rem; font-weight:700; margin-top:4px; color:var(--primary);"></div>
+        <span style="font-size:0.88rem;">指定した日の翌日 0:00 を過ぎると、ブラウザ内および専用フォルダ内のデータを自動削除します。</span>
+        <div id="graduationWeekdayLabel" style="font-size:0.94rem; font-weight:700; margin-top:4px; color:var(--primary);"></div>
       </div>
       <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
-        <label for="graduationDate" style="font-weight:700; font-size:0.85rem;">削除基準日:</label>
+        <label for="graduationDate" style="font-weight:700;">削除基準日:</label>
         <input id="graduationDate" type="date" class="grad-input" />
-        <label for="graduationWeekdaySelect" style="font-weight:700; font-size:0.85rem;">曜日:</label>
+        <label for="graduationWeekdaySelect" style="font-weight:700;">曜日:</label>
         <select id="graduationWeekdaySelect" class="inline-select">
           <option value="0">日曜日</option>
           <option value="1">月曜日</option>
@@ -329,12 +337,33 @@
   </section>
 </main>
 
-<!-- カメラ撮影モーダル -->
+<!-- スマホ連携QRコードモーダル -->
+<div id="qrModal" class="modal-bg">
+  <div class="modal-card" style="max-width:520px; text-align:center;">
+    <h3 style="margin-top:0;">📱 スマホで撮って PC へ送る</h3>
+    <p style="font-size:0.9rem; color:var(--muted); text-align:left;">
+      学校用のスマホ・タブレットのカメラで下の QR コードを読み取ると、<strong>撮影専用の画面</strong>が開きます。撮った写真はスマホに保存されず、この PC の「読み取り前の準備」へ直接届きます。
+    </p>
+    <div id="qrLanWarn" class="banner-warn hidden" style="text-align:left;"></div>
+    <div id="qrSvgBox" class="qr-svg-box"></div>
+    <div style="margin-top:10px; font-size:0.86rem; word-break:break-all;">
+      接続先URL：<code id="qrUrlText">-</code>
+    </div>
+    <div id="qrReceivedStatus" style="margin-top:10px; font-weight:700; color:var(--success);">
+      受信待機中...（スマホから送ると自動で「読み取り前の準備」に追加されます）
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button id="btnCloseQrModal" type="button" class="btn btn-primary">閉じる（撮影完了）</button>
+    </div>
+  </div>
+</div>
+
+<!-- PCカメラ撮影モーダル -->
 <div id="cameraModal" class="modal-bg">
   <div class="modal-card" style="max-width:680px;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
       <h3 style="margin:0;">書類をカメラで撮影</h3>
-      <span id="cameraCapturedCount" style="font-size:0.85rem; font-weight:700; color:var(--primary);">今回の撮影：0枚</span>
+      <span id="cameraCapturedCount" style="font-size:0.94rem; font-weight:700; color:var(--primary);">今回の撮影：0枚</span>
     </div>
 
     <div style="background:#000; border-radius:8px; overflow:hidden; text-align:center;">
@@ -346,7 +375,7 @@
       <button id="btnFallbackNativeCamera" type="button" class="btn btn-primary" style="margin-top:8px;">端末の標準カメラで撮影する</button>
     </div>
 
-    <p style="font-size:0.78rem; color:var(--muted); margin:8px 0 12px;">
+    <p style="font-size:0.86rem; color:var(--muted); margin:8px 0 12px;">
       ※ 書類全体が枠内に収まるように合わせて「撮影して追加」を押してください。複数枚連続で撮影できます。
     </p>
 
@@ -364,9 +393,9 @@
 <div id="progressModal" class="modal-bg">
   <div class="modal-card">
     <h3 style="margin-top:0;">ローカルAIで書類を読み取り中...</h3>
-    <p id="progCountText" style="font-weight:700; font-size:0.9rem; margin:6px 0;">全 1件中 1件目を処理中</p>
+    <p id="progCountText" style="font-weight:700; margin:6px 0;">全 1件中 1件目を処理中</p>
     <div class="bar-bg" style="height:12px; margin:10px 0;"><div id="progBar" class="bar-fill" style="width:10%; background:var(--primary);"></div></div>
-    <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:700; margin-bottom:12px;">
+    <div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:700; margin-bottom:12px;">
       <span id="progStageText">画像を軽量化しています...</span>
       <span id="progTimer">経過時間: 0秒</span>
     </div>
@@ -378,29 +407,30 @@
   </div>
 </div>
 
-<!-- 全消去モーダル -->
+<!-- 作業終了（写真・データ消去）モーダル -->
 <div id="purgeModal" class="modal-bg">
-  <div class="modal-card">
-    <h3 style="margin-top:0; color:var(--danger);">すべてのデータを消去しますか？</h3>
-    <p style="font-size:0.88rem; color:var(--muted);">
-      読み込んだ書類画像・生徒データ・一時保存テキストを消去します。Excel 等の保存が終わってから実行してください。
+  <div class="modal-card" style="max-width:520px;">
+    <h3 style="margin-top:0; color:var(--danger);">作業終了：写真・データの消去</h3>
+    <p style="font-size:0.92rem; color:var(--muted);">
+      原本と見比べ終わった写真を消去します。目的に合わせて消去範囲を選んでください。
     </p>
     <label class="check-box" style="margin-top:10px;">
       <input id="chkPurgeVault" type="checkbox" checked />
-      <span>専用ローカルフォルダ（方式2）の暗号化ファイルも同時に削除する</span>
+      <span>専用ローカルフォルダ（方式2）の暗号化ファイルも同時に削除する（全消去時）</span>
     </label>
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+    <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:16px;">
       <button id="btnCancelPurge" type="button" class="btn">キャンセル</button>
-      <button id="btnConfirmPurge" type="button" class="btn btn-danger">消去して終了</button>
+      <button id="btnPurgePhotosOnly" type="button" class="btn btn-primary">写真だけすべて消去（名簿は残す）</button>
+      <button id="btnConfirmPurge" type="button" class="btn btn-danger">写真も名簿もすべて消去</button>
     </div>
   </div>
 </div>
 
 <!-- 暗号化パスワード入力モーダル -->
 <div id="vaultPassModal" class="modal-bg">
-  <div class="modal-card" style="max-width:440px;">
+  <div class="modal-card" style="max-width:460px;">
     <h3 id="vaultPassTitle" style="margin-top:0;">暗号化パスワードを入力</h3>
-    <p id="vaultPassDesc" style="font-size:0.85rem; color:var(--muted);"></p>
+    <p id="vaultPassDesc" style="font-size:0.9rem; color:var(--muted);"></p>
     <div class="field" style="margin-bottom:10px;">
       <label for="vaultPassInput">パスワード（合言葉）</label>
       <input id="vaultPassInput" type="password" autocomplete="off" />
@@ -419,9 +449,9 @@
 
 <!-- AI自動インストール確認モーダル -->
 <div id="installModal" class="modal-bg">
-  <div class="modal-card" style="max-width:540px;">
+  <div class="modal-card" style="max-width:560px;">
     <h3 style="margin-top:0;">読み取り用AIのインストール確認</h3>
-    <p id="installLeadText" style="font-size:0.88rem; color:var(--muted);">
+    <p id="installLeadText" style="font-size:0.92rem; color:var(--muted);">
       このパソコンにはまだ読み取り用のAIデータが入っていません。<br />
       自動インストールしてもよろしいでしょうか？
     </p>
@@ -431,10 +461,10 @@
         <input type="radio" name="installTarget" value="ollama_model" checked />
         <div>
           <strong id="installOllamaLabel">Ollama 用AIモデル（qwen3-vl:2b-instruct）をインストール</strong>
-          <div style="font-size:0.78rem; color:var(--muted); font-weight:normal;">
+          <div style="font-size:0.84rem; color:var(--muted); font-weight:normal;">
             項目整理の精度が高いです（約1.9GB / インターネット接続が必要）
           </div>
-          <div id="installOllamaNote" style="font-size:0.76rem; color:var(--warn);"></div>
+          <div id="installOllamaNote" style="font-size:0.84rem; color:var(--warn);"></div>
         </div>
       </label>
 
@@ -442,7 +472,7 @@
         <input type="radio" name="installTarget" value="ndlocr" />
         <div>
           <strong>CPU用OCR（NDLOCR-Lite）をインストール</strong>
-          <div style="font-size:0.78rem; color:var(--muted); font-weight:normal;">
+          <div style="font-size:0.84rem; color:var(--muted); font-weight:normal;">
             Ollamaが無い一般の事務用PCでも文字読み取りができます
           </div>
         </div>
@@ -453,7 +483,7 @@
       <div class="bar-bg" style="height:12px; margin-bottom:8px;">
         <div id="installBar" class="bar-fill" style="width:5%; background:var(--primary);"></div>
       </div>
-      <div id="installStatusMsg" style="font-size:0.84rem; font-weight:700;">準備中...</div>
+      <div id="installStatusMsg" style="font-size:0.9rem; font-weight:700;">準備中...</div>
     </div>
 
     <div id="installErrorMsg" class="banner-warn hidden" style="margin-top:10px;"></div>
