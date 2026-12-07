@@ -10,16 +10,18 @@
     selectedReportId: null,
     isMaskMode: true,
     zoom: 1,
-    rotate: 0,
     filterMode: 'all',
     searchTerm: '',
     graduationDate: initSet.graduationDate,
     saveMode: initSet.saveMode,
+    fontScale: localStorage.getItem(Config.KEY_FONT) || 'standard',
     sessionVaultPassword: '',
     vaultInfo: null,
     timerId: null,
     elapsed: 0,
     installPollId: null,
+    inboxPollId: null,
+    qrReceivedCount: 0,
     serverInfo: null,
     cameraStream: null,
     cameraFacing: 'environment',
@@ -27,6 +29,13 @@
     cameraDeviceIdx: 0,
     cameraShotCount: 0,
   };
+
+  function applyFontScale(scale) {
+    document.documentElement.classList.remove('text-large', 'text-xlarge');
+    if (scale === 'large') document.documentElement.classList.add('text-large');
+    if (scale === 'xlarge') document.documentElement.classList.add('text-xlarge');
+    localStorage.setItem(Config.KEY_FONT, scale);
+  }
 
   function showToast(msg) {
     const el = document.getElementById('toast');
@@ -62,7 +71,8 @@
 
   function renderHeader() {
     document.getElementById('btnDarkMode').textContent = document.documentElement.classList.contains('dark') ? 'ライトモード' : 'ダークモード';
-    document.getElementById('btnFontSize').textContent = document.documentElement.classList.contains('text-large') ? '文字サイズ: 大きめ' : '文字サイズ: 標準';
+    const fontLabels = { standard: '標準', large: '大きめ', xlarge: '特大' };
+    document.getElementById('btnFontSize').textContent = `文字サイズ: ${fontLabels[state.fontScale] || '標準'}`;
 
     const total = state.reports.length;
     const confirmed = state.reports.filter((r) => r.isConfirmed).length;
@@ -116,7 +126,7 @@
     state.stagedDocs.forEach((doc, idx) => {
       const div = document.createElement('div');
       div.className = 'list-item' + (doc.id === state.selectedStagedId ? ' selected' : '');
-      div.innerHTML = `<div style="min-width:0; flex:1;"><strong>${idx + 1}. ${Utils.escapeHtml(doc.fileName)}</strong><div style="font-size:0.75rem; color:var(--muted);">黒塗り: ${doc.redactions.length}か所</div></div>`;
+      div.innerHTML = `<div style="min-width:0; flex:1;"><strong>${idx + 1}. ${Utils.escapeHtml(doc.fileName)}</strong><div style="font-size:0.84rem; color:var(--muted);">黒塗り: ${doc.redactions.length}か所</div></div>`;
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'btn'; del.textContent = '削除';
       del.onclick = (e) => {
@@ -147,6 +157,40 @@
     document.getElementById('maskSurface').style.cursor = state.isMaskMode ? 'crosshair' : 'default';
   }
 
+  function applyVerifyZoomStyle() {
+    const vImg = document.getElementById('verifyImage');
+    const lbl = document.getElementById('zoomPercentLabel');
+    const pct = Math.round(state.zoom * 100);
+    if (lbl) lbl.textContent = `${pct}%`;
+    if (!vImg) return;
+
+    if (state.zoom === 1) {
+      vImg.style.width = '100%';
+      vImg.style.maxWidth = '100%';
+    } else {
+      vImg.style.maxWidth = 'none';
+      vImg.style.width = `${pct}%`;
+    }
+  }
+
+  function rotateDataUrl90(dataUrl) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const cv = document.createElement('canvas');
+        cv.width = img.height;
+        cv.height = img.width;
+        const ctx = cv.getContext('2d');
+        ctx.translate(cv.width / 2, cv.height / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(img, -img.width / 2, -img.height / 2);
+        resolve(cv.toDataURL('image/jpeg', 0.92));
+      };
+      img.onerror = () => reject(new Error('回転に失敗しました'));
+      img.src = dataUrl;
+    });
+  }
+
   function refreshStep2Warnings(rep) {
     const { uncertainFields, fieldKinds, warnings } = inspectReportSafe(rep);
     const alertBox = document.getElementById('reviewAlertBox');
@@ -160,7 +204,7 @@
       alertBox.classList.remove('hidden');
       const itemsHtml = warnings.map((w) => {
         const suspectBadges = (w.suspects || []).map((ch) => (
-          `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.2rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
+          `<span style="display:inline-block; margin-left:6px; padding:0 8px; background:#fff; color:#dc2626; border:2px solid #dc2626; border-radius:6px; font-size:1.25rem; font-weight:900; vertical-align:middle;">${Utils.escapeHtml(ch)}</span>`
         )).join('');
         const prefix = w.kind === 'empty' ? '[未記入] ' : (w.kind === 'uncertain' ? '[不安です] ' : '[要注意] ');
         return `<li style="margin-bottom:4px;"><strong>${prefix}</strong>${Utils.escapeHtml(w.message)}${suspectBadges}</li>`;
@@ -169,7 +213,7 @@
 
       alertBox.innerHTML =
         `<strong>⚠ 確認が必要な項目があります（要注意 ${warnCount}件 / 不安 ${uncertainCount}件 / 未記入 ${emptyCount}件）</strong>` +
-        `<div style="font-size:0.8rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて確認してください（AIが自信がない箇所は一応記入した上で「不安です」と表示しています）。</div>` +
+        `<div style="font-size:0.88rem; margin-top:2px;">黄色く表示された項目は、左側の原本画像と見比べて確認してください。</div>` +
         (itemsHtml.length ? `<ul style="margin:6px 0 0 18px; padding:0;">${itemsHtml.join('')}</ul>` : '');
     } else {
       alertBox.classList.add('hidden');
@@ -244,7 +288,7 @@
       b.type = 'button';
       b.className = 'btn' + (r.id === state.selectedReportId ? ' btn-primary' : '');
       b.textContent = `${i + 1}. ${r.studentInfo.name || r.fileName} ${r.isConfirmed ? '✓' : '⚠'}`;
-      b.onclick = () => { state.selectedReportId = r.id; state.zoom = 1; state.rotate = 0; renderStep2(); };
+      b.onclick = () => { state.selectedReportId = r.id; state.zoom = 1; renderStep2(); };
       tabsEl.appendChild(b);
     });
 
@@ -260,7 +304,7 @@
       vImg.src = rep.imageDataUrl;
       vImg.classList.remove('hidden');
       noImg.classList.add('hidden');
-      vImg.style.transform = `scale(${state.zoom}) rotate(${state.rotate}deg)`;
+      applyVerifyZoomStyle();
     } else {
       vImg.classList.add('hidden');
       noImg.classList.remove('hidden');
@@ -317,7 +361,7 @@
       const reasonBox = ins[3].parentElement;
       if (idx > 0) {
         const btnUp = document.createElement('button');
-        btnUp.type = 'button'; btnUp.className = 'btn'; btnUp.style.padding = '3px 7px';
+        btnUp.type = 'button'; btnUp.className = 'btn'; btnUp.style.padding = '4px 8px';
         btnUp.title = `${idx}年次の理由と入れ替え`; btnUp.textContent = '↑';
         btnUp.onclick = () => {
           const prevKey = gradeKeys[idx - 1];
@@ -332,7 +376,7 @@
       }
       if (idx < 2) {
         const btnDown = document.createElement('button');
-        btnDown.type = 'button'; btnDown.className = 'btn'; btnDown.style.padding = '3px 7px';
+        btnDown.type = 'button'; btnDown.className = 'btn'; btnDown.style.padding = '4px 8px';
         btnDown.title = `${idx + 2}年次の理由と入れ替え`; btnDown.textContent = '↓';
         btnDown.onclick = () => {
           const nextKey = gradeKeys[idx + 1];
@@ -347,7 +391,7 @@
       }
 
       const btnClearRsn = document.createElement('button');
-      btnClearRsn.type = 'button'; btnClearRsn.className = 'btn'; btnClearRsn.style.padding = '3px 7px';
+      btnClearRsn.type = 'button'; btnClearRsn.className = 'btn'; btnClearRsn.style.padding = '4px 8px';
       btnClearRsn.title = `${label}の理由を消す`; btnClearRsn.textContent = '×';
       btnClearRsn.onclick = () => {
         rep.attendance[gk].reason = '';
@@ -440,7 +484,7 @@
           : (hasUncertain ? '<span style="color:var(--warn);font-weight:700;">⚠ 不安あり</span>' : '未確認'));
       tr.innerHTML = `<td>${status}</td>
         <td>${Utils.escapeHtml(r.studentInfo.examNumber || '-')}</td>
-        <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.75rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
+        <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.84rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
         <td>${Utils.escapeHtml(r.studentInfo.middleSchoolName || '未入力')}</td>
         <td>${r.totals.totalGrade3} / 45</td>
         <td>${r.attendance.totalAbsentDays}日</td>
@@ -464,6 +508,66 @@
     if (state.step === 3) renderStep3();
   }
 
+  // --- スマホからの受信トレイポーリング ---
+  async function pollInboxOnce() {
+    try {
+      const res = await fetch(`${Config.API_BASE}/api/inbox/poll`);
+      if (!res.ok) return;
+      const json = await res.json();
+      const items = json.items || [];
+      if (items.length > 0) {
+        items.forEach((it) => {
+          state.stagedDocs.push({
+            id: it.id,
+            fileName: it.fileName,
+            rawDataUrl: it.dataUrl,
+            redactions: [],
+          });
+          if (!state.selectedStagedId) state.selectedStagedId = it.id;
+        });
+        state.qrReceivedCount += items.length;
+        const stEl = document.getElementById('qrReceivedStatus');
+        if (stEl) {
+          stEl.textContent = `✓ スマホから ${state.qrReceivedCount}枚 受信済み（「読み取り前の準備」に追加されました）`;
+        }
+        showToast(`📱 スマホから ${items.length}枚 の書類を受信しました！`);
+        renderAll();
+      }
+    } catch {}
+  }
+
+  function startInboxPolling() {
+    if (state.inboxPollId) return;
+    state.inboxPollId = setInterval(pollInboxOnce, 2000);
+  }
+
+  // --- 原本画像枠のドラッグ移動 ---
+  (function initVerifyDragPan() {
+    const box = document.getElementById('verifyImgBox');
+    if (!box) return;
+    let dragging = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    box.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      origLeft = box.scrollLeft;
+      origTop = box.scrollTop;
+      box.setPointerCapture(e.pointerId);
+    });
+    box.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      box.scrollLeft = origLeft - (e.clientX - startX);
+      box.scrollTop = origTop - (e.clientY - startY);
+    });
+    const endDrag = () => { dragging = false; };
+    box.addEventListener('pointerup', endDrag);
+    box.addEventListener('pointercancel', endDrag);
+  })();
+
+  // --- PCカメラ機能 ---
   function stopCamera() {
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach((t) => t.stop());
@@ -616,9 +720,7 @@
       state.reports = records;
       state.selectedReportId = records[0]?.id || null;
       const savedDate = Storage.normalizeGradDate(json.data.graduationDate || json.data.graduationYm);
-      if (savedDate) {
-        state.graduationDate = savedDate;
-      }
+      if (savedDate) state.graduationDate = savedDate;
       state.sessionVaultPassword = pass;
       Storage.saveTextReports(state.reports, state.graduationDate);
       state.step = 2;
@@ -679,9 +781,7 @@
       const records = (dec.records || []).map((r) => Storage.recalcReport(r));
       state.reports = records;
       state.selectedReportId = records[0]?.id || null;
-      if (fileGrad) {
-        state.graduationDate = fileGrad;
-      }
+      if (fileGrad) state.graduationDate = fileGrad;
       persistReports();
       state.step = 2;
       renderAll();
@@ -1054,8 +1154,9 @@
     renderHeader();
   };
   document.getElementById('btnFontSize').onclick = () => {
-    document.documentElement.classList.toggle('text-large');
-    localStorage.setItem(Config.KEY_FONT, document.documentElement.classList.contains('text-large') ? 'large' : 'standard');
+    const order = ['standard', 'large', 'xlarge'];
+    state.fontScale = order[(order.indexOf(state.fontScale) + 1) % order.length];
+    applyFontScale(state.fontScale);
     renderHeader();
   };
   [1, 2, 3].forEach((n) => {
@@ -1096,6 +1197,50 @@
       errBox.textContent = `開始できませんでした: ${err.message}`;
       errBox.classList.remove('hidden');
     }
+  };
+
+  // QRコードモーダル
+  document.getElementById('btnOpenQrModal').onclick = async () => {
+    const modal = document.getElementById('qrModal');
+    const svgBox = document.getElementById('qrSvgBox');
+    const urlText = document.getElementById('qrUrlText');
+    const warnBox = document.getElementById('qrLanWarn');
+    svgBox.innerHTML = '生成中...';
+    warnBox.classList.add('hidden');
+    modal.classList.add('open');
+
+    try {
+      const res = await fetch(`${Config.API_BASE}/api/qr`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      urlText.textContent = data.camUrl;
+      if (data.svg) {
+        svgBox.innerHTML = data.svg;
+      } else {
+        svgBox.textContent = `QRコード表示エラー: ${data.qrError || 'qrcode未導入'}`;
+      }
+
+      const warns = [];
+      if (!data.lanMode) {
+        warns.push('現在「このPCのみ」モードで起動しています。スマホから繋ぐには start_windows_lan.bat から起動してください。');
+      }
+      if (!data.httpsActive) {
+        warns.push('HTTPS証明書が未設定のため HTTP で動いています。学校用スマホでライブカメラを使うには docs/HTTPS_SETUP.md の手順で証明書を作成してください。');
+      }
+      if (warns.length) {
+        warnBox.innerHTML = warns.map((w) => Utils.escapeHtml(w)).join('<br>');
+        warnBox.classList.remove('hidden');
+      }
+      startInboxPolling();
+    } catch {
+      svgBox.textContent = 'サーバー未接続';
+      urlText.textContent = '-';
+      warnBox.textContent = 'スマホ連携を使うには start_windows_lan.bat からアプリを起動してください。';
+      warnBox.classList.remove('hidden');
+    }
+  };
+  document.getElementById('btnCloseQrModal').onclick = () => {
+    document.getElementById('qrModal').classList.remove('open');
   };
 
   function addImageFiles(files) {
@@ -1332,10 +1477,31 @@
   bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; }, 'remarks.recommendationReason');
   bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; }, 'remarks.comprehensiveNotes');
 
-  document.getElementById('btnZoomIn').onclick = () => { state.zoom = Math.min(2.5, state.zoom + 0.25); renderStep2(); };
-  document.getElementById('btnZoomOut').onclick = () => { state.zoom = Math.max(0.5, state.zoom - 0.25); renderStep2(); };
-  document.getElementById('btnZoomReset').onclick = () => { state.zoom = 1; state.rotate = 0; renderStep2(); };
-  document.getElementById('btnRotate').onclick = () => { state.rotate = (state.rotate + 90) % 360; renderStep2(); };
+  // 原本画像の拡大・縮小・200%・実回転
+  document.getElementById('btnZoomIn').onclick = () => {
+    state.zoom = Math.min(4.0, Math.round((state.zoom + 0.25) * 100) / 100);
+    applyVerifyZoomStyle();
+  };
+  document.getElementById('btnZoomOut').onclick = () => {
+    state.zoom = Math.max(0.5, Math.round((state.zoom - 0.25) * 100) / 100);
+    applyVerifyZoomStyle();
+  };
+  document.getElementById('btnZoomReset').onclick = () => {
+    state.zoom = 1;
+    applyVerifyZoomStyle();
+  };
+  document.getElementById('btnZoom200').onclick = () => {
+    state.zoom = 2;
+    applyVerifyZoomStyle();
+  };
+  document.getElementById('btnRotate').onclick = async () => {
+    const rep = state.reports.find((r) => r.id === state.selectedReportId);
+    if (!rep || !rep.imageDataUrl) return;
+    try {
+      rep.imageDataUrl = await rotateDataUrl90(rep.imageDataUrl);
+      renderStep2();
+    } catch {}
+  };
 
   const handleConfirmReport = () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
@@ -1356,10 +1522,10 @@
     const next = state.reports.find((r) => !r.isConfirmed);
     if (next) {
       state.selectedReportId = next.id;
-      showToast('確認完了として保存しました。次の生徒を表示します。');
+      showToast('確認完了として保存しました（写真は作業終了時に消去されます）。次の生徒を表示します。');
     } else {
       state.step = 3;
-      showToast('全員の確認が完了しました。名簿を出力できます。');
+      showToast('全員の確認が完了しました。名簿を出力してから「作業終了」で写真を消去できます。');
     }
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1432,7 +1598,6 @@
     }
   };
 
-  // 卒業時期（年月日＆曜日）の変更イベント
   document.getElementById('graduationDate').onchange = (e) => {
     applyGraduationDateChange(e.target.value);
   };
@@ -1474,6 +1639,18 @@
   document.getElementById('btnPurgeOpen').onclick = openPurge;
   document.getElementById('btnPurgeStep3').onclick = openPurge;
   document.getElementById('btnCancelPurge').onclick = () => document.getElementById('purgeModal').classList.remove('open');
+
+  // 写真だけすべて消去（確認済み名簿のテキストデータは残す）
+  document.getElementById('btnPurgePhotosOnly').onclick = async () => {
+    state.stagedDocs = [];
+    state.selectedStagedId = null;
+    state.reports.forEach((r) => { r.imageDataUrl = ''; });
+    await fetch(`${Config.API_BASE}/api/inbox`, { method: 'DELETE' }).catch(() => {});
+    document.getElementById('purgeModal').classList.remove('open');
+    renderAll();
+    showToast('読み込んだ原本写真をすべて消去しました（文字の名簿データは残っています）。');
+  };
+
   document.getElementById('btnConfirmPurge').onclick = async () => {
     const alsoVault = document.getElementById('chkPurgeVault').checked;
     state.stagedDocs = [];
@@ -1483,6 +1660,7 @@
     state.sessionVaultPassword = '';
     Storage.clearAllReports();
 
+    await fetch(`${Config.API_BASE}/api/inbox`, { method: 'DELETE' }).catch(() => {});
     if (alsoVault && state.vaultInfo) {
       await fetch(`${Config.API_BASE}/api/vault`, { method: 'DELETE' }).catch(() => {});
       await refreshVaultInfo();
@@ -1491,10 +1669,11 @@
     document.getElementById('purgeModal').classList.remove('open');
     state.step = 1;
     renderAll();
-    showToast(alsoVault ? 'すべてのデータと専用ローカルフォルダのファイルを消去しました。' : 'ブラウザ内のすべてのデータを消去しました。');
+    showToast(alsoVault ? 'すべての写真・データと専用ローカルフォルダのファイルを消去しました。' : 'アプリ内のすべての写真とデータを消去しました。');
   };
 
   // --- 初期化 ---
+  applyFontScale(state.fontScale);
   renderGraduationControls();
   const loaded = Storage.loadReports(state.graduationDate);
   state.reports = loaded.reports;
@@ -1505,7 +1684,7 @@
   renderAll();
   checkAiStatus(true);
   refreshVaultInfo();
-  // 画面を開いたまま日付が変わった場合も自動削除が動くよう1分ごとにチェック
+  startInboxPolling();
   setInterval(() => {
     if (Storage.isGradExpired(state.graduationDate)) {
       applyGraduationDateChange(state.graduationDate);
