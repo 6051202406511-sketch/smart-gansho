@@ -1,5 +1,6 @@
 import argparse
 import calendar
+import io
 import json
 import os
 import re
@@ -18,7 +19,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 BACKEND_DIR = Path(__file__).resolve().parent
-FRONTEND_DIR = BACKEND_DIR.parent / "frontend"
+ROOT_DIR = BACKEND_DIR.parent
+FRONTEND_DIR = ROOT_DIR / "frontend"
+CERTS_DIR = ROOT_DIR / "certs"
 
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
@@ -35,6 +38,13 @@ from ocr_engine import (
 )
 
 IS_LAN_MODE = False
+IS_HTTPS_ACTIVE = False
+ACTIVE_PORT = 8000
+
+# スマホから送られた写真を一時的に受け取るメモリ上のトレイ（ディスクには保存しない）
+INBOX_LOCK = threading.Lock()
+INBOX_ITEMS: list[dict] = []
+
 app = FastAPI(title="Smart 願書 ローカルOCRサーバー")
 
 app.add_middleware(
@@ -62,13 +72,18 @@ class VaultSaveRequest(BaseModel):
     encryptedPayload: dict
 
 
+class InboxUploadRequest(BaseModel):
+    fileName: str
+    dataUrl: str
+
+
 def get_safe_vault_dir() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
-        base = Path.home() / ".local" / "share"
+        base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
     return base / "SmartGansho" / "data"
 
 
@@ -77,7 +92,6 @@ def get_vault_file_path() -> Path:
 
 
 def normalize_grad_date(val: str) -> str:
-    """YYYY-MM-DD または旧 YYYY-MM 形式を YYYY-MM-DD に正規化する"""
     s = (val or "").strip()
     if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
         return s
@@ -90,7 +104,6 @@ def normalize_grad_date(val: str) -> str:
 
 
 def is_grad_expired(val: str) -> bool:
-    """指定された日付の翌日 0:00:00 を過ぎていたら期限超過と判定する"""
     norm = normalize_grad_date(val)
     if not norm:
         return False
@@ -141,12 +154,90 @@ def serve_index():
     return FileResponse(index_path)
 
 
+@app.get("/cam")
+def serve_mobile_cam():
+    """スマホ専用の『撮ってPCに送るだけ』画面を配信する"""
+    cam_path = FRONTEND_DIR / "mobile_cam.html"
+    if not cam_path.exists():
+        raise HTTPException(status_code=404, detail="frontend/mobile_cam.html が見つかりません。")
+    return FileResponse(cam_path)
+
+
+@app.get("/api/qr")
+def api_qr():
+    """スマホ接続用URLとQRコード（SVG）を生成して返す"""
+    scheme = "https" if IS_HTTPS_ACTIVE else "http"
+    host = get_lan_ip() if IS_LAN_MODE else "127.0.0.1"
+    cam_url = f"{scheme}://{host}:{ACTIVE_PORT}/cam"
+
+    svg_text = ""
+    qr_error = ""
+    try:
+        import qrcode
+        import qrcode.image.svg
+
+        qr = qrcode.QRCode(box_size=8, border=2)
+        qr.add_data(cam_url)
+        qr.make(fit=True)
+        img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+        buf = io.BytesIO()
+        img.save(buf)
+        svg_text = buf.getvalue().decode("utf-8")
+    except Exception as e:
+        qr_error = str(e)
+
+    return {
+        "camUrl": cam_url,
+        "lanMode": IS_LAN_MODE,
+        "httpsActive": IS_HTTPS_ACTIVE,
+        "svg": svg_text,
+        "qrError": qr_error,
+    }
+
+
+@app.post("/api/inbox/upload")
+def api_inbox_upload(req: InboxUploadRequest):
+    """スマホから撮影画像を受け取り、PCが取り出すまでメモリ上に一時保持する"""
+    if not req.dataUrl or not req.dataUrl.startswith("data:image/"):
+        raise HTTPException(status_code=400, detail="画像データが不正です。")
+    with INBOX_LOCK:
+        # 暴走防止のため上限50枚
+        if len(INBOX_ITEMS) >= 50:
+            INBOX_ITEMS.pop(0)
+        item = {
+            "id": f"mob-{int(time.time() * 1000)}-{len(INBOX_ITEMS)}",
+            "fileName": req.fileName or "スマホ撮影.jpg",
+            "dataUrl": req.dataUrl,
+        }
+        INBOX_ITEMS.append(item)
+        queued = len(INBOX_ITEMS)
+    return {"ok": True, "queued": queued}
+
+
+@app.get("/api/inbox/poll")
+def api_inbox_poll():
+    """親PCがスマホからの写真を取り出し、サーバーメモリからは即削除する"""
+    with INBOX_LOCK:
+        items = list(INBOX_ITEMS)
+        INBOX_ITEMS.clear()
+    return {"items": items}
+
+
+@app.delete("/api/inbox")
+def api_inbox_clear():
+    with INBOX_LOCK:
+        count = len(INBOX_ITEMS)
+        INBOX_ITEMS.clear()
+    return {"cleared": count}
+
+
 @app.get("/api/status")
 def api_status():
     ollama_ok, ollama_models = get_ollama_models()
     return {
         "status": "ok",
         "lan_mode": IS_LAN_MODE,
+        "https_active": IS_HTTPS_ACTIVE,
         "ndlocr_available": find_ndlocr_command() is not None,
         "ollama_installed": find_ollama_binary() is not None or ollama_ok,
         "ollama_available": ollama_ok,
@@ -290,29 +381,47 @@ if __name__ == "__main__":
     import uvicorn
 
     parser = argparse.ArgumentParser(description="Smart 願書 ローカルOCRサーバー")
-    parser.add_argument("--lan", action="store_true", help="校内LAN内の他のPCからも開けるようにする")
+    parser.add_argument("--lan", action="store_true", help="校内LAN内のスマホ・タブレットからも開けるようにする")
     parser.add_argument("--port", type=int, default=8000, help="ポート番号（既定: 8000）")
     parser.add_argument("--no-browser", action="store_true", help="起動時にブラウザを自動で開かない")
     args = parser.parse_args()
 
     IS_LAN_MODE = args.lan
+    ACTIVE_PORT = args.port
     host = "0.0.0.0" if args.lan else "127.0.0.1"
-    local_url = f"http://127.0.0.1:{args.port}"
 
-    print("=" * 60)
+    cert_file = CERTS_DIR / "cert.pem"
+    key_file = CERTS_DIR / "key.pem"
+    use_ssl = cert_file.exists() and key_file.exists()
+    IS_HTTPS_ACTIVE = use_ssl
+    scheme = "https" if use_ssl else "http"
+
+    local_url = f"{scheme}://127.0.0.1:{args.port}"
+
+    print("=" * 64)
     print("【Smart 願書】ローカルOCRサーバーを起動しています")
-    print(f"このPCで開くURL : {local_url}")
+    print(f"このPCで開くURL   : {local_url}")
     if args.lan:
-        print(f"他のPCで開くURL : http://{get_lan_ip()}:{args.port}")
+        lan_ip = get_lan_ip()
+        print(f"スマホ撮影用URL   : {scheme}://{lan_ip}:{args.port}/cam")
+        if use_ssl:
+            print("HTTPS 暗号化通信  : 有効（certs/cert.pem 使用）")
+        else:
+            print("HTTPS 暗号化通信  : 未設定（certs/cert.pem がないため HTTP で起動）")
+            print("※ スマホでライブカメラを使うには docs/HTTPS_SETUP.md を参考に証明書を作成してください。")
     else:
-        print("※ セキュリティ保護のため、現在は「このPCのみ」アクセス可能です。")
+        print("※ 現在は「このPCのみ」アクセス可能です（スマホ連携時は start_windows_lan.bat を使用）。")
     print("※ 終了するときはこの黒い画面を閉じてください。")
-    print("=" * 60)
+    print("=" * 64)
 
     if not args.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(local_url)).start()
 
     try:
-        uvicorn.run(app, host=host, port=args.port)
+        uvicorn_kwargs = {"host": host, "port": args.port}
+        if use_ssl:
+            uvicorn_kwargs["ssl_certfile"] = str(cert_file)
+            uvicorn_kwargs["ssl_keyfile"] = str(key_file)
+        uvicorn.run(app, **uvicorn_kwargs)
     except OSError as e:
         print(f"\n[エラー] ポート {args.port} を開けませんでした: {e}")
