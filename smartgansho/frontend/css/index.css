@@ -1,208 +1,499 @@
-:root {
-  /* 色数を抑えたモノトーン＋スクールネイビー基調のパレット */
-  --bg: #f4f5f7;
-  --card: #ffffff;
-  --card-sub: #ebedf0;
-  --border: #8c959f;        /* カクカク感を際立たせる明確なグレー線 */
-  --border-light: #d0d7de;
-  --text: #1f2328;
-  --muted: #57606a;
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart 願書 〜 AI で管理 〜（高校入試 書類読み取り支援システム）</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script defer src="js/config.js"></script>
+  <script defer src="js/storage.js"></script>
+  <script defer src="js/hallucination_guard.js"></script>
+  <script defer src="js/mask_editor.js"></script>
+  <script defer src="js/main.js"></script>
+</head>
+<body>
 
-  /* メインカラーは落ち着いたネイビー1色に統一 */
-  --primary: #1b365d;
-  --primary-hover: #102442;
-  --primary-bg: #eef2f6;
+<div id="toast" class="toast" role="status"></div>
 
-  /* ステータス色は色数を増やさず濃淡と枠線で表現 */
-  --success: #1b365d;
-  --success-bg: #eef2f6;
-  --warn: #1f2328;
-  --warn-bg: #f6f8fa;
-  --warn-border: #1f2328;
-  --danger: #9e1c23;        /* 削除系のみ最小限の落ち着いた赤 */
-  --info-bg: #eef2f6;
-  --info-border: #1b365d;
-}
+<header>
+  <div class="container">
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-badge">Smart 願書</span>
+        <span>高校入試 書類読み取り支援システム（ローカル版）</span>
+      </div>
+      <div class="toolbar-btns">
+        <button id="btnFontSize" type="button" class="btn">文字サイズ: 標準</button>
+        <button id="btnDarkMode" type="button" class="btn">ダークモード</button>
+        <button id="btnPurgeOpen" type="button" class="btn btn-danger">作業終了（写真・データ消去）</button>
+      </div>
+    </div>
 
-html.dark {
-  --bg: #121417;
-  --card: #1c1f24;
-  --card-sub: #262a30;
-  --border: #57606a;
-  --border-light: #363b42;
-  --text: #e6edf3;
-  --muted: #8b949e;
-  --primary: #5882b5;
-  --primary-hover: #7299c9;
-  --primary-bg: #1f2a38;
-  --success: #5882b5;
-  --success-bg: #1f2a38;
-  --warn: #e6edf3;
-  --warn-bg: #262a30;
-  --warn-border: #8b949e;
-  --danger: #d9534f;
-  --info-bg: #1f2a38;
-  --info-border: #5882b5;
-}
+    <div class="steps">
+      <button id="stepBtn1" type="button" class="step-btn active"><span>① 書類を入れる</span><span id="stepBadge1">準備</span></button>
+      <div class="step-arrow">→</div>
+      <button id="stepBtn2" type="button" class="step-btn"><span>② AI読取・原本と見比べて確認</span><span id="stepBadge2">0/0名</span></button>
+      <div class="step-arrow">→</div>
+      <button id="stepBtn3" type="button" class="step-btn"><span>③ 名簿保存して終了</span><span id="stepBadge3">出力</span></button>
+    </div>
 
-html.text-large { font-size: 18px; }
-* { box-sizing: border-box; }
+    <div class="progress-card">
+      <div class="progress-head">
+        <span id="overallText">現在の状態：書類待ち（0件）— 下の枠から書類を入れてください</span>
+        <span id="overallPercent">達成率 0%</span>
+      </div>
+      <div class="bar-bg"><div id="overallBar" class="bar-fill" style="width: 0%;"></div></div>
+    </div>
+  </div>
+</header>
 
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: "Yu Gothic UI", "Meiryo", system-ui, -apple-system, sans-serif;
-  line-height: 1.5;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
+<main class="container">
+  <!-- STEP 1 -->
+  <section id="viewStep1">
+    <div id="step1Banner" class="banner-warn hidden"></div>
 
-/* ヘッダー */
-header {
-  background: var(--card);
-  border-bottom: 2px solid var(--primary);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  padding: 12px 16px;
-}
-.container { max-width: 1240px; margin: 0 auto; width: 100%; }
-.header-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.1rem; }
-.brand-badge {
-  background: var(--primary);
-  color: #fff;
-  padding: 4px 10px;
-  border-radius: 0;
-  font-size: 0.85rem;
-  letter-spacing: 0.05em;
-}
-.toolbar-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    <div class="card ai-setting-card">
+      <div class="ai-setting-controls">
+        <strong>ローカルAI設定：</strong>
+        <select id="aiEngineSelect" class="inline-select">
+          <option value="auto">自動選択（サーバー経由 / 直接Ollama）</option>
+          <option value="server_ndlocr">ローカルサーバー：NDLOCR-Lite（CPUのみ）</option>
+          <option value="server_ollama">ローカルサーバー：Ollama（GPU等）</option>
+          <option value="direct_ollama">ブラウザ直接：Ollama（localhost:11434）</option>
+        </select>
+        <select id="ollamaModelSelect" class="inline-select">
+          <option value="qwen3-vl:2b-instruct">qwen3-vl:2b-instruct（高速・推奨）</option>
+          <option value="qwen2.5vl:3b">qwen2.5vl:3b（標準）</option>
+          <option value="qwen3-vl:2b">qwen3-vl:2b</option>
+          <option value="gemma4:e2b">gemma4:e2b</option>
+        </select>
+        <span id="ollamaStatusText" class="status-hint">未確認</span>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button id="btnOpenInstallModal" type="button" class="btn btn-primary">AI自動インストール</button>
+        <button id="btnCheckOllama" type="button" class="btn">AI接続テスト</button>
+      </div>
+    </div>
 
-/* ボタン（かくかく・シンプル） */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
-  border-radius: 0;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  font-weight: 700;
-  font-size: 0.85rem;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.15s;
-}
-.btn:hover:not(:disabled) { background: var(--card-sub); }
-.btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-.btn-success { background: var(--card); border: 2px solid var(--primary); color: var(--primary); }
-.btn-danger { background: var(--card); border-color: var(--danger); color: var(--danger); }
-.btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+    <div id="dropZone" class="drop-zone">
+      <input id="fileInput" type="file" accept="image/*" multiple class="hidden" />
+      <input id="cameraFileInput" type="file" accept="image/*" capture="environment" class="hidden" />
+      <input id="resumeFileInput" type="file" accept=".sgansho,.json" class="hidden" />
+      <h2 style="margin-top:0;">調査書・生徒報告書・入学願書を入れてください</h2>
+      <p style="color:var(--muted);">画像をここにドラッグ＆ドロップするか、スマホ連携QRコード・PCカメラ・ファイル選択をしてください。</p>
+      <div class="drop-actions">
+        <button id="btnOpenQrModal" type="button" class="btn btn-primary">📱 スマホで撮ってPCに送る（QR）</button>
+        <button id="btnSelectFiles" type="button" class="btn btn-primary">書類の写真を選ぶ</button>
+        <button id="btnOpenCamera" type="button" class="btn">📷 PCカメラで撮影</button>
+        <button id="btnLoadSamples" type="button" class="btn">サンプル書類で試す（3名分）</button>
+        <button id="btnResumeFile" type="button" class="btn">暗号化ファイルから再開</button>
+        <button id="btnResumeVaultFrom1" type="button" class="btn hidden">専用フォルダから再開</button>
+        <button id="btnGoStep2From1" type="button" class="btn btn-success hidden">確認画面へ進む</button>
+      </div>
+    </div>
 
-/* ステップナビゲーション */
-.steps { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px; align-items: center; }
-.step-btn {
-  text-align: left;
-  padding: 10px 14px;
-  border-radius: 0;
-  border: 1px solid var(--border);
-  background: var(--card-sub);
-  color: var(--muted);
-  font-weight: 700;
-  font-size: 0.85rem;
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.step-btn.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
-}
-.step-btn.done {
-  background: var(--card);
-  border: 1px solid var(--primary);
-  color: var(--primary);
-}
-.step-arrow { color: var(--muted); font-weight: 800; text-align: center; }
+    <div id="stagingArea" class="card hidden" style="margin-top:16px;">
+      <div class="staging-head">
+        <div>
+          <strong id="stagedTitle">読み取り前の準備・黒塗りマスキング</strong>
+          <div style="font-size:0.88rem; color:var(--muted);">不要箇所をマウスでなぞって黒塗りし、下の3項目にチェックを入れてから開始してください。</div>
+        </div>
+        <button id="btnStartOcr" type="button" class="btn btn-success" disabled>読み取り開始</button>
+      </div>
 
-/* プログレスバー */
-.progress-card {
-  margin-top: 10px;
-  padding: 10px 14px;
-  border-radius: 0;
-  background: var(--card-sub);
-  border: 1px solid var(--border-light);
-}
-.progress-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 0.82rem; font-weight: 700; margin-bottom: 6px; }
-.bar-bg { height: 8px; border-radius: 0; background: var(--card); border: 1px solid var(--border); overflow: hidden; }
-.bar-fill { height: 100%; background: var(--primary); transition: width 0.2s; }
+      <div class="banner-info" style="margin-top:12px;">
+        <strong>読み取り前の安全確認（必須）</strong>
+        <div class="check-grid">
+          <label class="check-box"><input type="checkbox" class="approval-chk" /><span>校内承認と注意事項を確認済み（順位付け・合否予測には使いません）</span></label>
+          <label class="check-box"><input type="checkbox" class="approval-chk" /><span>ローカル環境のみで処理します（外部クラウドへ送信しません）</span></label>
+          <label class="check-box"><input type="checkbox" class="approval-chk" /><span>顔写真など不要な箇所のマスキングを確認しました</span></label>
+        </div>
+      </div>
 
-/* メイン・カード */
-main { flex: 1; padding: 20px 16px; }
-.card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 0;
-  padding: 18px;
-  margin-bottom: 16px;
-}
-.ai-setting-card, .step2-topbar, .step3-topbar {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
-}
-.ai-setting-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.85rem; }
-.inline-select {
-  padding: 6px 10px;
-  border-radius: 0;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  font-weight: 700;
-}
-.status-hint { color: var(--muted); font-size: 0.8rem; }
+      <div class="grid-2">
+        <div>
+          <div id="stagedList"></div>
+        </div>
+        <div>
+          <div class="mask-toolbar">
+            <button id="btnToggleMask" type="button" class="btn btn-primary">黒塗りで隠す（入）</button>
+            <button id="btnUndoMask" type="button" class="btn">1つ戻す</button>
+            <button id="btnClearMask" type="button" class="btn">黒塗りをすべて消す</button>
+            <span style="font-size:0.84rem; color:var(--muted);">※送信前に長辺1600pxで自動補正</span>
+          </div>
+          <div class="mask-stage-bg">
+            <div id="maskSurface" class="mask-wrap" style="cursor:crosshair;">
+              <img id="maskPreviewImg" alt="書類プレビュー" />
+              <div id="maskBoxesLayer"></div>
+              <div id="maskDraftBox" class="mask-draft hidden"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
-/* ドロップゾーン */
-.drop-zone {
-  border: 2px dashed var(--border);
-  border-radius: 0;
-  padding: 28px 16px;
-  text-align: center;
-  background: var(--card);
-  transition: border-color 0.2s, background 0.2s;
-}
-.drop-zone.dragover { border-color: var(--primary); background: var(--info-bg); }
-.drop-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
+  <!-- STEP 2 -->
+  <section id="viewStep2" class="hidden">
+    <div id="step2Empty" class="card" style="text-align:center; padding:40px;">
+      <p>まだ読み取った書類がありません。「① 書類を入れる」から追加してください。</p>
+      <button id="btnBackTo1" type="button" class="btn btn-primary">① 書類を入れるへ戻る</button>
+    </div>
 
-.staging-head {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-  gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 12px;
-}
-.grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
-@media (min-width: 960px) { .grid-2 { grid-template-columns: 5fr 7fr; } }
-.check-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 12px 0; }
-@media (min-width: 768px) { .check-grid { grid-template-columns: repeat(3, 1fr); } }
-.check-box {
-  display: flex; align-items: flex-start; gap: 8px; padding: 10px;
-  border-radius: 0;
-  border: 1px solid var(--border);
-  background: var(--card);
-  font-size: 0.8rem; font-weight: 700; cursor: pointer;
-}
+    <div id="step2Content" class="hidden">
+      <div class="card step2-topbar">
+        <div id="reportTabs" class="report-tabs"></div>
+        <button id="btnGoStep3From2" type="button" class="btn btn-primary">③ 名簿出力・保存へ進む</button>
+      </div>
 
-/* 黒塗りマスク関連 */
-.mask-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
-.mask-stage-bg { overflow: auto; text-align: center; background: var(--card-sub); padding: 10px; border-radius: 0; border: 1px solid var(--border-light); }
-.mask-wrap { position: relative; display: inline-block; border: 1px solid var(--border); background: #fff; user-select: none; touch-action: none; }
-.mask-wrap img { display: block; max-height: 460px; max-width: 100%; pointer-events: none; }
-.mask-rect { position: absolute; background: #000; border: 1px solid rgba(255,255,255,0.45); pointer-events: none; }
-.mask-draft { position: absolute; background: rgba(0,0,0,0.7); border: 2px dashed #fff; pointer-events: none; }
+      <div id="reviewAlertBox" class="banner-warn hidden"></div>
 
-/* フォーム・入力欄 */
-.report-tabs { display:
+      <div class="grid-2">
+        <div class="card">
+          <div class="verify-img-head">
+            <div>
+              <strong>原本画像（見比べ用）</strong>
+              <span id="zoomPercentLabel" style="margin-left:8px; font-weight:800; color:var(--primary);">100%</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <button id="btnZoomOut" type="button" class="btn">− 縮小</button>
+              <button id="btnZoomReset" type="button" class="btn">100%</button>
+              <button id="btnZoomIn" type="button" class="btn">＋ 拡大</button>
+              <button id="btnZoom200" type="button" class="btn">200%</button>
+              <button id="btnRotate" type="button" class="btn">↻ 回転</button>
+            </div>
+          </div>
+          <div id="verifyImgBox" class="verify-img-box">
+            <img id="verifyImage" alt="原本" />
+            <p id="verifyNoImage" class="hidden" style="color:var(--muted); padding:40px 10px;">
+              作業終了または再読込されたテキストデータのため、元画像は消去されています（セキュリティ方針）。
+            </p>
+          </div>
+          <p style="font-size:0.84rem; color:var(--muted); margin:6px 0 0;">
+            ※ 拡大したあと画像の上をドラッグすると上下左右に動かせます（作業終了を押すまで見返せます）。
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="verify-form-head">
+            <strong id="verifyTitle">読み取り内容の確認・修正</strong>
+            <button id="btnConfirmReport" type="button" class="btn btn-success">原本と照合して確認完了にする</button>
+          </div>
+
+          <h4 style="margin:8px 0;">1. 基本情報</h4>
+          <div class="field-group">
+            <div class="field" data-f="studentInfo.name"><label>氏名</label><input id="f_name" /></div>
+            <div class="field" data-f="studentInfo.nameKana"><label>フリガナ</label><input id="f_nameKana" /></div>
+            <div class="field" data-f="studentInfo.birthDate"><label>生年月日</label><input id="f_birthDate" /></div>
+            <div class="field" data-f="studentInfo.middleSchoolName"><label>出身中学校名</label><input id="f_middleSchoolName" /></div>
+            <div class="field" data-f="studentInfo.examNumber"><label>受検番号</label><input id="f_examNumber" /></div>
+            <div class="field" data-f="studentInfo.gender"><label>性別</label>
+              <select id="f_gender">
+                <option value="未記載">未記載</option>
+                <option value="男性">男性</option>
+                <option value="女性">女性</option>
+                <option value="その他">その他</option>
+              </select>
+            </div>
+          </div>
+
+          <h4 style="margin:16px 0 8px;">2. 出席情報（欠席・遅刻・早退）<span id="absentTotalBadge" style="margin-left:10px; color:var(--primary);"></span></h4>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>学年</th><th>欠席</th><th>遅刻</th><th>早退</th><th>主な理由</th></tr></thead>
+              <tbody id="attendanceBody"></tbody>
+            </table>
+          </div>
+
+          <h4 style="margin:16px 0 8px;">3. 成績・評定（1〜5 / 空欄可）<span id="gradeTotalBadge" style="margin-left:10px; color:var(--primary);"></span></h4>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>教科</th><th>1年</th><th>2年</th><th>3年</th></tr></thead>
+              <tbody id="gradesBody"></tbody>
+            </table>
+          </div>
+
+          <h4 style="margin:16px 0 8px;">4. 特別活動・志望理由・所見</h4>
+          <div class="field-group">
+            <div class="field" data-f="activities.clubActivity"><label>部活動・実績</label><input id="f_club" /></div>
+            <div class="field" data-f="activities.studentCouncil"><label>生徒会・資格等</label><input id="f_council" /></div>
+          </div>
+          <div class="field" data-f="remarks.recommendationReason" style="margin-top:10px;">
+            <label>志望理由・推薦理由</label><textarea id="f_reason" rows="3"></textarea>
+          </div>
+          <div class="field" data-f="remarks.comprehensiveNotes" style="margin-top:10px;">
+            <label>総合所見・特記事項</label><textarea id="f_notes" rows="3"></textarea>
+          </div>
+
+          <details id="rawOcrDetails" style="margin-top:12px; font-size:0.88rem; color:var(--muted);">
+            <summary style="cursor:pointer; font-weight:700;">AIが読み取った原文テキストを確認する（照合用）</summary>
+            <pre id="rawOcrPre" style="white-space:pre-wrap; background:var(--card-sub); padding:10px; border-radius:6px; margin-top:6px; max-height:200px; overflow:auto; color:var(--text);"></pre>
+          </details>
+
+          <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+            <button id="btnConfirmReportBottom" type="button" class="btn btn-success">原本と照合して確認完了にする</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section id="viewStep3" class="hidden">
+    <div class="card step3-topbar">
+      <div>
+        <h2 style="margin:0 0 4px;">名簿出力・作業終了</h2>
+        <div id="exportSummary" style="font-size:0.92rem; color:var(--muted);"></div>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <button id="btnExportXlsx" type="button" class="btn btn-success">Excel (.xlsx)</button>
+        <button id="btnExportCsv" type="button" class="btn">CSV (.csv)</button>
+        <button id="btnExportJson" type="button" class="btn">JSON (.json)</button>
+        <button id="btnPurgeStep3" type="button" class="btn btn-danger">作業終了（写真・データ消去）</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 10px; font-size:1.05rem;">名簿の保存方式を選ぶ（両方から選択できます）</h3>
+      <div style="display:grid; grid-template-columns:1fr; gap:10px;">
+        <label class="check-box" style="align-items:flex-start;">
+          <input type="radio" name="saveMode" value="mode1" checked />
+          <div style="flex:1;">
+            <strong>【第1位・推奨】作業中のみ一時保持し、指定場所へ暗号化ファイル保存 → 作業後に全消去</strong>
+            <div style="font-size:0.86rem; color:var(--muted); font-weight:normal; margin-top:2px;">
+              共有パソコンでも安心です。校内専用フォルダや暗号化USBにパスワード付きファイル（.sgansho）として保存し、終わったら「作業終了」で写真を消せます。
+            </div>
+            <div id="mode1Panel" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+              <button id="btnExportEncrypted" type="button" class="btn btn-primary">暗号化ファイル (.sgansho) で保存</button>
+              <button id="btnImportEncrypted" type="button" class="btn">暗号化ファイルから読み込む</button>
+            </div>
+          </div>
+        </label>
+
+        <label class="check-box" style="align-items:flex-start;">
+          <input type="radio" name="saveMode" value="mode2" />
+          <div style="flex:1;">
+            <strong>【第2位・専用PC向け】OSの専用ローカル領域（クラウド同期外）に暗号化して自動保存</strong>
+            <div style="font-size:0.86rem; color:var(--muted); font-weight:normal; margin-top:2px;">
+              OneDrive等のクラウドに同期されない、ログイン本人専用のローカル領域に暗号化して保存します（卒業時期を越えるとファイルも自動削除されます）。
+            </div>
+            <div id="mode2Panel" style="margin-top:8px; background:var(--card-sub); padding:10px; border-radius:8px;">
+              <div style="font-size:0.86rem; margin-bottom:6px;">
+                保存先：<code id="vaultPathText">（サーバー起動時に表示されます）</code>
+              </div>
+              <div id="vaultStatusText" style="font-size:0.86rem; color:var(--muted); margin-bottom:8px;">未確認</div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button id="btnVaultSaveNow" type="button" class="btn btn-primary">合言葉を設定して暗号化保存</button>
+                <button id="btnVaultLoadNow" type="button" class="btn">専用フォルダから復元</button>
+                <button id="btnVaultDeleteNow" type="button" class="btn btn-danger">専用フォルダを削除</button>
+              </div>
+            </div>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <div class="banner-info grad-banner">
+      <div>
+        <strong>卒業時期（年月日・曜日）による自動削除設定</strong><br />
+        <span style="font-size:0.88rem;">指定した日の翌日 0:00 を過ぎると、ブラウザ内および専用フォルダ内のデータを自動削除します。</span>
+        <div id="graduationWeekdayLabel" style="font-size:0.94rem; font-weight:700; margin-top:4px; color:var(--primary);"></div>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+        <label for="graduationDate" style="font-weight:700;">削除基準日:</label>
+        <input id="graduationDate" type="date" class="grad-input" />
+        <label for="graduationWeekdaySelect" style="font-weight:700;">曜日:</label>
+        <select id="graduationWeekdaySelect" class="inline-select">
+          <option value="0">日曜日</option>
+          <option value="1">月曜日</option>
+          <option value="2">火曜日</option>
+          <option value="3">水曜日</option>
+          <option value="4">木曜日</option>
+          <option value="5">金曜日</option>
+          <option value="6">土曜日</option>
+        </select>
+        <button id="btnGradTestYesterday" type="button" class="btn">テスト用：昨日（即削除）</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="filter-bar">
+        <input id="searchInput" type="text" class="search-input" placeholder="氏名・フリガナ・中学校・番号で検索..." />
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn filter-btn btn-primary" data-filter="all">全員</button>
+          <button type="button" class="btn filter-btn" data-filter="confirmed">確認完了</button>
+          <button type="button" class="btn filter-btn" data-filter="needs_check">要確認</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>状態</th><th>受検番号</th><th>氏名 / フリガナ</th><th>出身中学校</th><th>3年内申</th><th>欠席計</th><th>操作</th></tr>
+          </thead>
+          <tbody id="exportTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- スマホ連携QRコードモーダル -->
+<div id="qrModal" class="modal-bg">
+  <div class="modal-card" style="max-width:520px; text-align:center;">
+    <h3 style="margin-top:0;">📱 スマホで撮って PC へ送る</h3>
+    <p style="font-size:0.9rem; color:var(--muted); text-align:left;">
+      学校用のスマホ・タブレットのカメラで下の QR コードを読み取ると、<strong>撮影専用の画面</strong>が開きます。撮った写真はスマホに保存されず、この PC の「読み取り前の準備」へ直接届きます。
+    </p>
+    <div id="qrLanWarn" class="banner-warn hidden" style="text-align:left;"></div>
+    <div id="qrSvgBox" class="qr-svg-box"></div>
+    <div style="margin-top:10px; font-size:0.86rem; word-break:break-all;">
+      接続先URL：<code id="qrUrlText">-</code>
+    </div>
+    <div id="qrReceivedStatus" style="margin-top:10px; font-weight:700; color:var(--success);">
+      受信待機中...（スマホから送ると自動で「読み取り前の準備」に追加されます）
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button id="btnCloseQrModal" type="button" class="btn btn-primary">閉じる（撮影完了）</button>
+    </div>
+  </div>
+</div>
+
+<!-- PCカメラ撮影モーダル -->
+<div id="cameraModal" class="modal-bg">
+  <div class="modal-card" style="max-width:680px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+      <h3 style="margin:0;">書類をカメラで撮影</h3>
+      <span id="cameraCapturedCount" style="font-size:0.94rem; font-weight:700; color:var(--primary);">今回の撮影：0枚</span>
+    </div>
+
+    <div style="background:#000; border-radius:8px; overflow:hidden; text-align:center;">
+      <video id="cameraVideo" autoplay playsinline muted style="width:100%; max-height:58vh; display:block; object-fit:contain;"></video>
+    </div>
+
+    <div id="cameraErrorBox" class="banner-warn hidden" style="margin-top:10px;">
+      <div id="cameraErrorText"></div>
+      <button id="btnFallbackNativeCamera" type="button" class="btn btn-primary" style="margin-top:8px;">端末の標準カメラで撮影する</button>
+    </div>
+
+    <p style="font-size:0.86rem; color:var(--muted); margin:8px 0 12px;">
+      ※ 書類全体が枠内に収まるように合わせて「撮影して追加」を押してください。複数枚連続で撮影できます。
+    </p>
+
+    <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+      <button id="btnSwitchCamera" type="button" class="btn">カメラ切替</button>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <button id="btnCapturePhoto" type="button" class="btn btn-success">📸 撮影して追加</button>
+        <button id="btnCloseCamera" type="button" class="btn btn-primary">撮影終了（閉じる）</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 進捗モーダル -->
+<div id="progressModal" class="modal-bg">
+  <div class="modal-card">
+    <h3 style="margin-top:0;">ローカルAIで書類を読み取り中...</h3>
+    <p id="progCountText" style="font-weight:700; margin:6px 0;">全 1件中 1件目を処理中</p>
+    <div class="bar-bg" style="height:12px; margin:10px 0;"><div id="progBar" class="bar-fill" style="width:10%; background:var(--primary);"></div></div>
+    <div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:700; margin-bottom:12px;">
+      <span id="progStageText">画像を軽量化しています...</span>
+      <span id="progTimer">経過時間: 0秒</span>
+    </div>
+    <div class="prog-steps-box">
+      <div id="mini1">○ 1. 画像の軽量化・黒塗り反映</div>
+      <div id="mini2">○ 2. ローカルAI 文字読み取り</div>
+      <div id="mini3">○ 3. 項目整理・要確認チェック</div>
+    </div>
+  </div>
+</div>
+
+<!-- 作業終了（写真・データ消去）モーダル -->
+<div id="purgeModal" class="modal-bg">
+  <div class="modal-card" style="max-width:520px;">
+    <h3 style="margin-top:0; color:var(--danger);">作業終了：写真・データの消去</h3>
+    <p style="font-size:0.92rem; color:var(--muted);">
+      原本と見比べ終わった写真を消去します。目的に合わせて消去範囲を選んでください。
+    </p>
+    <label class="check-box" style="margin-top:10px;">
+      <input id="chkPurgeVault" type="checkbox" checked />
+      <span>専用ローカルフォルダ（方式2）の暗号化ファイルも同時に削除する（全消去時）</span>
+    </label>
+    <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button id="btnCancelPurge" type="button" class="btn">キャンセル</button>
+      <button id="btnPurgePhotosOnly" type="button" class="btn btn-primary">写真だけすべて消去（名簿は残す）</button>
+      <button id="btnConfirmPurge" type="button" class="btn btn-danger">写真も名簿もすべて消去</button>
+    </div>
+  </div>
+</div>
+
+<!-- 暗号化パスワード入力モーダル -->
+<div id="vaultPassModal" class="modal-bg">
+  <div class="modal-card" style="max-width:460px;">
+    <h3 id="vaultPassTitle" style="margin-top:0;">暗号化パスワードを入力</h3>
+    <p id="vaultPassDesc" style="font-size:0.9rem; color:var(--muted);"></p>
+    <div class="field" style="margin-bottom:10px;">
+      <label for="vaultPassInput">パスワード（合言葉）</label>
+      <input id="vaultPassInput" type="password" autocomplete="off" />
+    </div>
+    <div id="vaultPassConfirmWrap" class="field hidden" style="margin-bottom:10px;">
+      <label for="vaultPassConfirmInput">パスワード（確認のためもう一度）</label>
+      <input id="vaultPassConfirmInput" type="password" autocomplete="off" />
+    </div>
+    <div id="vaultPassError" class="banner-warn hidden"></div>
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+      <button id="btnVaultPassCancel" type="button" class="btn">キャンセル</button>
+      <button id="btnVaultPassSubmit" type="button" class="btn btn-primary">実行する</button>
+    </div>
+  </div>
+</div>
+
+<!-- AI自動インストール確認モーダル -->
+<div id="installModal" class="modal-bg">
+  <div class="modal-card" style="max-width:560px;">
+    <h3 style="margin-top:0;">読み取り用AIのインストール確認</h3>
+    <p id="installLeadText" style="font-size:0.92rem; color:var(--muted);">
+      このパソコンにはまだ読み取り用のAIデータが入っていません。<br />
+      自動インストールしてもよろしいでしょうか？
+    </p>
+
+    <div id="installChoiceArea" style="display:flex; flex-direction:column; gap:10px; margin:14px 0;">
+      <label class="check-box" style="align-items:center;">
+        <input type="radio" name="installTarget" value="ollama_model" checked />
+        <div>
+          <strong id="installOllamaLabel">Ollama 用AIモデル（qwen3-vl:2b-instruct）をインストール</strong>
+          <div style="font-size:0.84rem; color:var(--muted); font-weight:normal;">
+            項目整理の精度が高いです（約1.9GB / インターネット接続が必要）
+          </div>
+          <div id="installOllamaNote" style="font-size:0.84rem; color:var(--warn);"></div>
+        </div>
+      </label>
+
+      <label class="check-box" style="align-items:center;">
+        <input type="radio" name="installTarget" value="ndlocr" />
+        <div>
+          <strong>CPU用OCR（NDLOCR-Lite）をインストール</strong>
+          <div style="font-size:0.84rem; color:var(--muted); font-weight:normal;">
+            Ollamaが無い一般の事務用PCでも文字読み取りができます
+          </div>
+        </div>
+      </label>
+    </div>
+
+    <div id="installProgressArea" class="hidden" style="margin:14px 0;">
+      <div class="bar-bg" style="height:12px; margin-bottom:8px;">
+        <div id="installBar" class="bar-fill" style="width:5%; background:var(--primary);"></div>
+      </div>
+      <div id="installStatusMsg" style="font-size:0.9rem; font-weight:700;">準備中...</div>
+    </div>
+
+    <div id="installErrorMsg" class="banner-warn hidden" style="margin-top:10px;"></div>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button id="btnInstallLater" type="button" class="btn">あとで（手入力モードで使う）</button>
+      <button id="btnInstallStart" type="button" class="btn btn-success">はい、インストールする</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
