@@ -2,7 +2,6 @@
   const SG = window.SmartGansho || {};
   const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor, HallucinationGuard } = SG;
 
-  // 万が一、他のJSファイル（config / storage / mask_editor）が読み込めていない場合は画面に表示
   const missingModules = [];
   if (!Config) missingModules.push('config.js');
   if (!Utils) missingModules.push('config.js (Utils)');
@@ -13,9 +12,7 @@
   if (missingModules.length > 0) {
     const banner = document.getElementById('step1Banner');
     if (banner) {
-      banner.textContent =
-        `【設定エラー】次のファイルが正しく読み込めていません: ${missingModules.join(', ')}。` +
-        `VS Codeで保存（Ctrl+S）し忘れていないか、中身が空や途中切れになっていないか確認してください。`;
+      banner.textContent = `【設定エラー】次のファイルが正しく読み込めていません: ${missingModules.join(', ')}。`;
       banner.classList.remove('hidden');
     }
     alert(`JSファイルが読み込めていません:\n${missingModules.join(', ')}`);
@@ -338,6 +335,13 @@
     }
   }
 
+  function updateAttendanceBadge(rep) {
+    const absentBadge = byId('absentTotalBadge');
+    if (absentBadge) {
+      absentBadge.textContent = `出席計: ${rep.attendance.totalAttendedDays || 0}日 / 欠席計: ${rep.attendance.totalAbsentDays}日`;
+    }
+  }
+
   function renderStep2() {
     const empty = state.reports.length === 0;
     const s2e = byId('step2Empty');
@@ -418,24 +422,46 @@
         const tr = document.createElement('tr');
         tr.setAttribute('data-att-grade', gk);
         tr.innerHTML = `<td><strong>${label}</strong></td>
+          <td><input type="number" min="0" class="num-in" value="${g.attendedDays || 0}"></td>
           <td><input type="number" min="0" class="num-in" value="${g.absentDays}"></td>
           <td><input type="number" min="0" class="num-in" value="${g.lateCount}"></td>
           <td><input type="number" min="0" class="num-in" value="${g.earlyLeaveCount}"></td>
           <td><div style="display:flex; gap:4px; align-items:center;"><input type="text" style="flex:1; min-width:100px;" value="${Utils.escapeHtml(g.reason)}"></div></td>`;
         const ins = tr.querySelectorAll('input');
         ins[0].oninput = () => {
-          g.absentDays = Number(ins[0].value) || 0;
+          g.attendedDays = Number(ins[0].value) || 0;
           Storage.recalcReport(rep);
-          const badge = byId('absentTotalBadge');
-          if (badge) badge.textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+          updateAttendanceBadge(rep);
           refreshStep2Warnings(rep);
           persistReports();
         };
-        ins[1].oninput = () => { g.lateCount = Number(ins[1].value) || 0; refreshStep2Warnings(rep); persistReports(); };
-        ins[2].oninput = () => { g.earlyLeaveCount = Number(ins[2].value) || 0; refreshStep2Warnings(rep); persistReports(); };
-        ins[3].oninput = () => { g.reason = ins[3].value; refreshStep2Warnings(rep); persistReports(); };
+        ins[1].oninput = () => {
+          g.absentDays = Number(ins[1].value) || 0;
+          Storage.recalcReport(rep);
+          updateAttendanceBadge(rep);
+          refreshStep2Warnings(rep);
+          persistReports();
+        };
+        ins[2].oninput = () => { g.lateCount = Number(ins[2].value) || 0; refreshStep2Warnings(rep); persistReports(); };
+        ins[3].oninput = () => { g.earlyLeaveCount = Number(ins[3].value) || 0; refreshStep2Warnings(rep); persistReports(); };
+        ins[4].oninput = () => { g.reason = ins[4].value; refreshStep2Warnings(rep); persistReports(); };
 
-        const reasonBox = ins[3].parentElement;
+        const reasonBox = ins[4].parentElement;
+        // 出席⇔欠席の数字を1クリックで入れ替えるボタン
+        const btnSwapAtt = document.createElement('button');
+        btnSwapAtt.type = 'button'; btnSwapAtt.className = 'btn'; btnSwapAtt.style.padding = '4px 8px';
+        btnSwapAtt.title = `${label}の出席日数と欠席日数を入れ替え`; btnSwapAtt.textContent = '⇄';
+        btnSwapAtt.onclick = () => {
+          const tmp = Number(g.attendedDays) || 0;
+          g.attendedDays = Number(g.absentDays) || 0;
+          g.absentDays = tmp;
+          Storage.recalcReport(rep);
+          persistReports();
+          renderStep2();
+          showToast(`${label}の出席日数と欠席日数を入れ替えました。`);
+        };
+        reasonBox.appendChild(btnSwapAtt);
+
         if (idx > 0) {
           const btnUp = document.createElement('button');
           btnUp.type = 'button'; btnUp.className = 'btn'; btnUp.style.padding = '4px 8px';
@@ -481,8 +507,7 @@
         attBody.appendChild(tr);
       });
     }
-    const absentBadge = byId('absentTotalBadge');
-    if (absentBadge) absentBadge.textContent = `欠席計: ${rep.attendance.totalAbsentDays}日`;
+    updateAttendanceBadge(rep);
 
     const grBody = byId('gradesBody');
     if (grBody) {
@@ -574,7 +599,7 @@
         <td><strong>${Utils.escapeHtml(r.studentInfo.name || '未入力')}</strong><div style="font-size:0.84rem;color:var(--muted);">${Utils.escapeHtml(r.studentInfo.nameKana || '')}</div></td>
         <td>${Utils.escapeHtml(r.studentInfo.middleSchoolName || '未入力')}</td>
         <td>${r.totals.totalGrade3} / 45</td>
-        <td>${r.attendance.totalAbsentDays}日</td>
+        <td>出${r.attendance.totalAttendedDays || 0} / 欠${r.attendance.totalAbsentDays}日</td>
         <td></td>`;
       const ops = tr.lastElementChild;
       const editBtn = document.createElement('button');
@@ -613,9 +638,7 @@
         });
         state.qrReceivedCount += items.length;
         const stEl = document.getElementById('qrReceivedStatus');
-        if (stEl) {
-          stEl.textContent = `✓ スマホから ${state.qrReceivedCount}枚 受信済み（「読み取り前の準備」に追加されました）`;
-        }
+        if (stEl) stEl.textContent = `✓ スマホから ${state.qrReceivedCount}枚 受信済み（「読み取り前の準備」に追加されました）`;
         showToast(`📱 スマホから ${items.length}枚 の書類を受信しました！`);
         renderAll();
       }
@@ -760,9 +783,7 @@
       if (!res.ok) return;
       const info = await res.json();
       state.vaultInfo = info;
-      if (info.expiredDeleted) {
-        showToast('卒業時期を越えていたため専用フォルダのデータを自動削除しました。');
-      }
+      if (info.expiredDeleted) showToast('卒業時期を越えていたため専用フォルダのデータを自動削除しました。');
       renderAll();
     } catch {
       state.vaultInfo = null;
@@ -905,10 +926,7 @@
         }
 
         if (st) st.textContent = parts.length ? `✓ ${parts.join(' / ')}` : '⚠ 読み取り用AIが未導入です';
-
-        if (autoPromptIfMissing && !srv.ndlocr_available && !hasOllamaModel) {
-          openInstallModal();
-        }
+        if (autoPromptIfMissing && !srv.ndlocr_available && !hasOllamaModel) openInstallModal();
         return;
       }
     } catch {}
@@ -1032,13 +1050,14 @@
 【最重要ルール】
 1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 "" にせず、読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。自信がなければ uncertainFields に "remarks.recommendationReason" を入れてください。
 2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。
-3. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。書かれている学年の reason だけに入れ、他は "" にしてください。
-4. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！1年次を grade3 に入れたり、2年・3年を省略したりしないこと（※学年が1つだけの単年度表のときだけ grade3 に入れ、他は null）。
-5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
-6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
+3. 【出席日数と欠席日数を絶対に取り違えない！】調査書の「出席日数（実際に登校した180〜200日前後の日数）」は必ず attendedDays に入れ、休んだ日数の「欠席日数」だけを absentDays に入れてください。
+4. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。書かれている学年の reason だけに入れ、他は "" にしてください。
+5. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！
+6. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
+7. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
 
-【出力JSON形式（1年・2年・3年すべて埋まった調査書の例）】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],"uncertainFields":[],"reviewAlerts":[]}
+【出力JSON形式】
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],"uncertainFields":[],"reviewAlerts":[]}
 ※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科（最大9教科すべて）を出力してください。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
@@ -1126,12 +1145,14 @@
   }
 
   function normAtt(a) {
-    if (!a || typeof a !== 'object') return { absentDays: 0, lateCount: 0, earlyLeaveCount: 0, reason: '' };
+    if (!a || typeof a !== 'object') return { attendedDays: 0, absentDays: 0, lateCount: 0, earlyLeaveCount: 0, reason: '' };
+    const attended = a.attendedDays ?? a.attended ?? a.attendanceDays ?? a['出席日数'] ?? a['出席'];
     const absent = a.absentDays ?? a.absent ?? a.absence ?? a['欠席日数'] ?? a['欠席'];
     const late = a.lateCount ?? a.late ?? a['遅刻回数'] ?? a['遅刻'];
     const early = a.earlyLeaveCount ?? a.earlyLeave ?? a.early ?? a['早退回数'] ?? a['早退'];
     const reason = a.reason ?? a['主な理由'] ?? a['理由'] ?? a['欠席理由'] ?? '';
     return {
+      attendedDays: Utils.extractInt(attended),
       absentDays: Utils.extractInt(absent),
       lateCount: Utils.extractInt(late),
       earlyLeaveCount: Utils.extractInt(early),
@@ -1187,15 +1208,9 @@
 
     const grades = Config.SUBJECTS.map((sub) => {
       const f = findGradeEntry(gradesSource, sub);
-      if (f === null || f === undefined) {
-        return { subject: sub, grade1: null, grade2: null, grade3: null };
-      }
-      if (typeof f === 'number' || typeof f === 'string') {
-        return { subject: sub, grade1: null, grade2: null, grade3: toG(f) };
-      }
-      if (Array.isArray(f)) {
-        return { subject: sub, grade1: toG(f[0]), grade2: toG(f[1]), grade3: toG(f[2] ?? f[0]) };
-      }
+      if (f === null || f === undefined) return { subject: sub, grade1: null, grade2: null, grade3: null };
+      if (typeof f === 'number' || typeof f === 'string') return { subject: sub, grade1: null, grade2: null, grade3: toG(f) };
+      if (Array.isArray(f)) return { subject: sub, grade1: toG(f[0]), grade2: toG(f[1]), grade3: toG(f[2] ?? f[0]) };
       const g1 = toG(f.grade1 ?? f.year1 ?? f['1年'] ?? f['第1学年'] ?? f['1']);
       const g2 = toG(f.grade2 ?? f.year2 ?? f['2年'] ?? f['第2学年'] ?? f['2']);
       const single = f.grade ?? f.score ?? f.value ?? f.rating ?? f['評定'];
@@ -1243,6 +1258,7 @@
         grade1: normAtt(pickAttGrade(attSource, 1)),
         grade2: normAtt(pickAttGrade(attSource, 2)),
         grade3: normAtt(pickAttGrade(attSource, 3)),
+        totalAttendedDays: 0,
         totalAbsentDays: 0,
         hasAttendanceAlert: false,
       },
@@ -1259,7 +1275,6 @@
     });
   }
 
-  // --- 安全なイベント配線（onId使用で道連れ停止を防止） ---
   onId('btnDarkMode', 'onclick', () => {
     document.documentElement.classList.toggle('dark');
     localStorage.setItem(Config.KEY_DARK, String(document.documentElement.classList.contains('dark')));
@@ -1574,9 +1589,7 @@
       const rep = state.reports.find((r) => r.id === state.selectedReportId);
       if (rep) {
         fn(rep, e.target.value);
-        if (fieldKey) {
-          rep.uncertainFields = (rep.uncertainFields || []).filter((x) => x !== fieldKey);
-        }
+        if (fieldKey) rep.uncertainFields = (rep.uncertainFields || []).filter((x) => x !== fieldKey);
         refreshStep2Warnings(rep);
         persistReports();
       }
@@ -1640,7 +1653,7 @@
     if (highWarnings.length > 0) {
       const summary = highWarnings.slice(0, 3).map((w) => `・${w.message}`).join('\n');
       const ok = confirm(
-        `【確認】おかしな日本語や学年ズレ・誤認識の疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
+        `【確認】おかしな日本語や出席⇔欠席の取り違え・誤認識の疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
       );
       if (!ok) return;
     }
@@ -1796,7 +1809,6 @@
     showToast(alsoVault ? 'すべての写真・データと専用ローカルフォルダのファイルを消去しました。' : 'アプリ内のすべての写真とデータを消去しました。');
   });
 
-  // --- 初期化 ---
   applyFontScale(state.fontScale);
   renderGraduationControls();
   const loaded = Storage.loadReports(state.graduationDate);
@@ -1816,7 +1828,6 @@
     }
   }, 60000);
 
-  // もし index.html 側に不足している要素があれば、止まらずに警告だけ表示する
   if (missingIds.length > 0) {
     const banner = document.getElementById('step1Banner');
     if (banner) {
