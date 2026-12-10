@@ -60,25 +60,13 @@ window.SmartGansho.HallucinationGuard = (() => {
 
     if (isSentence && s.length > 0) {
       const mOddDesu = s.match(ODD_PARTICLE_DESU_RE);
-      if (mOddDesu) {
-        reasons.push(`不自然な日本語表現（「${mOddDesu[0]}」など文字抜け・誤読の可能性）があります`);
-      }
+      if (mOddDesu) reasons.push(`不自然な日本語表現（「${mOddDesu[0]}」など文字抜け・誤読の可能性）があります`);
       const mDup = s.match(ODD_DOUBLE_PARTICLE_RE);
-      if (mDup) {
-        reasons.push(`同じ助詞の重複（「${mDup[0]}」）があります`);
-      }
-      if (ODD_SMALL_TSU_RE.test(s)) {
-        reasons.push('「っ」の後ろの文字が抜けておかしな言葉になっている可能性があります');
-      }
-      if (ODD_LEADING_SMALL_RE.test(s)) {
-        reasons.push('文や語の先頭に小さい「っ・ゃ」や「ー」が来ており文字抜けの可能性があります');
-      }
-      if (ODD_TRAILING_CUT_RE.test(s)) {
-        reasons.push('文章が途中で途切れている可能性があります');
-      }
-      if (ODD_BROKEN_KANA_SPACE_RE.test(s)) {
-        reasons.push('ひらがなが空白で途切れている箇所があります');
-      }
+      if (mDup) reasons.push(`同じ助詞の重複（「${mDup[0]}」）があります`);
+      if (ODD_SMALL_TSU_RE.test(s)) reasons.push('「っ」の後ろの文字が抜けておかしな言葉になっている可能性があります');
+      if (ODD_LEADING_SMALL_RE.test(s)) reasons.push('文や語の先頭に小さい「っ・ゃ」や「ー」が来ており文字抜けの可能性があります');
+      if (ODD_TRAILING_CUT_RE.test(s)) reasons.push('文章が途中で途切れている可能性があります');
+      if (ODD_BROKEN_KANA_SPACE_RE.test(s)) reasons.push('ひらがなが空白で途切れている箇所があります');
     }
 
     return { suspects: Array.from(new Set(suspects)), reasons };
@@ -138,16 +126,33 @@ window.SmartGansho.HallucinationGuard = (() => {
       }
     });
 
-    // 出欠の文字検査・学年ズレ・全学年コピー誤爆チェック
+    // 出欠の文字検査・出席⇔欠席取り違え検知・学年ズレ検知
     const nonEmptyReasons = [];
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const g = rep.attendance?.[gk] || {};
       const reason = String(g.reason || '').trim();
+      const attDays = Number(g.attendedDays || 0);
       const abs = Number(g.absentDays || 0);
       const late = Number(g.lateCount || 0);
       const early = Number(g.earlyLeaveCount || 0);
       const totalEvents = abs + late + early;
       const attField = `attendance.${gk}`;
+
+      if (attDays > 250) {
+        addWarn(attField, `${idx + 1}年出席日数`, `${idx + 1}年次の出席日数（${attDays}日）が年間授業日数を超えています（桁の誤読確認）`, [], 'high', 'warn');
+      }
+      if ((abs > 0 && attDays > 0 && abs > attDays) || (attDays === 0 && abs >= 30)) {
+        addWarn(
+          attField,
+          `${idx + 1}年出欠`,
+          `${idx + 1}年次：出席日数（${attDays}日）と欠席日数（${abs}日）を取り違えている可能性があります（右の [⇄] ボタンで即入れ替えできます）`,
+          [],
+          'high',
+          'warn',
+        );
+      } else if (abs > 120) {
+        addWarn(attField, `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます（桁の誤読確認）`, [], 'high', 'warn');
+      }
 
       if (reason) {
         nonEmptyReasons.push({ gk, idx, text: reason });
@@ -165,7 +170,7 @@ window.SmartGansho.HallucinationGuard = (() => {
             'warn',
           );
         }
-      } else if (abs > 0) {
+      } else if (abs > 0 && abs <= 100) {
         addWarn(
           attField,
           `${idx + 1}年出欠`,
@@ -175,23 +180,16 @@ window.SmartGansho.HallucinationGuard = (() => {
           'warn',
         );
       }
-
-      if (abs > 120) {
-        addWarn(attField, `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます（桁の誤読確認）`, [], 'high', 'warn');
-      }
     });
 
-    // 同じ欠席理由が2つ以上の学年にコピーされている場合を警告
     const reasonCounts = {};
-    nonEmptyReasons.forEach((x) => {
-      reasonCounts[x.text] = (reasonCounts[x.text] || 0) + 1;
-    });
+    nonEmptyReasons.forEach((x) => { reasonCounts[x.text] = (reasonCounts[x.text] || 0) + 1; });
     nonEmptyReasons.forEach((x) => {
       if (reasonCounts[x.text] >= 2) {
         addWarn(
           `attendance.${x.gk}`,
           `${x.idx + 1}年欠席理由`,
-          `${x.idx + 1}年次：複数の学年にまったく同じ理由（「${x.text}」）が入っています（AIが他学年にコピーした可能性があります。不要な学年は [×] で消してください）`,
+          `${x.idx + 1}年次：複数の学年にまったく同じ理由（「${x.text}」）が入っています（不要な学年は [×] で消してください）`,
           [],
           'high',
           'warn',
@@ -230,48 +228,33 @@ window.SmartGansho.HallucinationGuard = (() => {
     }
 
     const name = (rep.studentInfo?.name || '').trim();
-    if (name && /[0-9０-９]/.test(name)) {
-      addWarn('studentInfo.name', '氏名', '氏名に数字が混ざっています', [], 'high', 'warn');
-    }
+    if (name && /[0-9０-９]/.test(name)) addWarn('studentInfo.name', '氏名', '氏名に数字が混ざっています', [], 'high', 'warn');
 
     const kana = (rep.studentInfo?.nameKana || '').trim();
-    if (kana && /[^ァ-ヶー・\s　]/.test(kana)) {
-      addWarn('studentInfo.nameKana', 'フリガナ', 'フリガナに全角カタカナ以外の文字（ひらがな・漢字など）が混ざっています', [], 'high', 'warn');
-    }
+    if (kana && /[^ァ-ヶー・\s　]/.test(kana)) addWarn('studentInfo.nameKana', 'フリガナ', 'フリガナに全角カタカナ以外の文字が混ざっています', [], 'high', 'warn');
 
     const birth = (rep.studentInfo?.birthDate || '').trim();
-    if (birth && !/\d/.test(birth)) {
-      addWarn('studentInfo.birthDate', '生年月日', '生年月日に数字が含まれていません', [], 'high', 'warn');
-    }
+    if (birth && !/\d/.test(birth)) addWarn('studentInfo.birthDate', '生年月日', '生年月日に数字が含まれていません', [], 'high', 'warn');
 
     const school = (rep.studentInfo?.middleSchoolName || '').trim();
-    if (school && !/(?:中|校|学園|義務|中等)/.test(school)) {
-      addWarn('studentInfo.middleSchoolName', '出身中学校名', '出身中学校名：学校名らしい語（中学・校など）が見当たりません', [], 'high', 'warn');
-    }
+    if (school && !/(?:中|校|学園|義務|中等)/.test(school)) addWarn('studentInfo.middleSchoolName', '出身中学校名', '出身中学校名：学校名らしい語が見当たりません', [], 'high', 'warn');
 
-    const anyGradeAtAll = (rep.grades || []).some(
-      (g) => g.grade1 !== null || g.grade2 !== null || g.grade3 !== null,
-    );
+    const anyGradeAtAll = (rep.grades || []).some((g) => g.grade1 !== null || g.grade2 !== null || g.grade3 !== null);
     if (!anyGradeAtAll) {
       addWarn('grades', '成績・評定', '成績・評定：未記入（または読み取れませんでした）', [], 'medium', 'empty');
     } else {
-      if (aiUncertain.has('grades')) {
-        addWarn('grades', '成績・評定', '成績・評定：一部が薄くAIが「不安です」と報告しています（原本確認）', [], 'medium', 'uncertain');
-      }
+      if (aiUncertain.has('grades')) addWarn('grades', '成績・評定', '成績・評定：一部が薄くAIが「不安です」と報告しています（原本確認）', [], 'medium', 'uncertain');
       ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
         const vals = (rep.grades || []).map((g) => g[gk]).filter((v) => v !== null && v !== undefined);
         if (vals.length > 0 && vals.length < 9) {
           addWarn('grades', `${idx + 1}年評定`, `${idx + 1}年次の評定に未入力（${9 - vals.length}教科）があります`, [], 'medium', 'uncertain');
         }
       });
-
       (rep.grades || []).forEach((g) => {
         const nums = [g.grade1, g.grade2, g.grade3].filter((v) => v !== null && v !== undefined);
         if (nums.length >= 2) {
           const diff = Math.max(...nums) - Math.min(...nums);
-          if (diff >= 3) {
-            addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数字の誤読確認）`, [], 'medium', 'warn');
-          }
+          if (diff >= 3) addWarn('grades', `${g.subject}の評定`, `${g.subject}の学年間の評定差が ${diff} あります（数字の誤読確認）`, [], 'medium', 'warn');
         }
       });
     }
