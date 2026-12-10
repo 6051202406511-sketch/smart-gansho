@@ -365,12 +365,12 @@ def parse_text_to_structured(text: str) -> dict:
 
     alerts = ["NDLOCR-Lite（CPU）で読み取りました。原本と見比べて内容を確認してください。"]
     if "無遅刻" in norm_text or "無欠席" in norm_text:
-        alerts.append("「無遅刻・無欠席」の記載を検出しました（出欠は0として反映しています）。")
+        alerts.append("「無遅刻・無欠席」の記載を検出しました（欠席・遅刻は0として反映しています）。")
 
     attendance = {
-        "grade1": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
-        "grade2": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
-        "grade3": {"absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
+        "grade1": {"attendedDays": 0, "absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
+        "grade2": {"attendedDays": 0, "absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
+        "grade3": {"attendedDays": 0, "absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""},
     }
     current_att_grade = None
     for line in lines:
@@ -379,7 +379,7 @@ def parse_text_to_structured(text: str) -> dict:
             continue
 
         m_grade_line = re.search(r"(?:^|[\s　])(?:第\s*([1-3])\s*学年|([1-3])\s*年(?:次|生)?)(?:[:：\s　]|$)", line)
-        if m_grade_line and re.search(r"(?:欠席|遅刻|早退|出欠|理由)", line):
+        if m_grade_line and re.search(r"(?:出席|欠席|遅刻|早退|出欠|理由)", line):
             g_num = m_grade_line.group(1) or m_grade_line.group(2)
             current_att_grade = f"grade{g_num}"
         elif m_grade_line and re.match(r"^(?:第\s*[1-3]\s*学年|[1-3]\s*年(?:次|生)?)\s*$", line):
@@ -389,10 +389,13 @@ def parse_text_to_structured(text: str) -> dict:
 
         if current_att_grade:
             att = attendance[current_att_grade]
+            m_att = re.search(r"出席(?!停止)(?:日数)?[:：\s]*(\d+)", line)
             m_abs = re.search(r"欠席(?:日数)?[:：\s]*(\d+)", line)
             m_late = re.search(r"遅刻[:：\s]*(\d+)", line)
             m_early = re.search(r"早退[:：\s]*(\d+)", line)
             m_rsn = re.search(r"(?:主な理由|欠席理由|理由)[:：\s]+(.+)", line)
+            if m_att:
+                att["attendedDays"] = int(m_att.group(1))
             if m_abs:
                 att["absentDays"] = int(m_abs.group(1))
             if m_late:
@@ -422,7 +425,6 @@ def parse_text_to_structured(text: str) -> dict:
                         return sub
         return None
 
-    # パターン1：横並びの表（例: "国語 3 4 5"）
     for line in lines:
         for sub in SUBJECTS:
             pat = sub_pattern(sub)
@@ -432,10 +434,9 @@ def parse_text_to_structured(text: str) -> dict:
                 grade_map[sub]["grade2"] = int(m3.group(2))
                 grade_map[sub]["grade3"] = int(m3.group(3))
 
-    # パターン2：学年別セクション（「1年」＋教科名or評定があれば柔軟に判定）
     current_grade = None
     for line in lines:
-        if re.search(r"(?:令和|平成|昭和|年生まれ|欠席|遅刻|早退)", line):
+        if re.search(r"(?:令和|平成|昭和|年生まれ|出席|欠席|遅刻|早退)", line):
             continue
         has_sub_or_label = bool(re.search(r"(?:評定|詳定|平定|国語|社会|数学|理科|英語|保体)", line))
         if has_sub_or_label:
@@ -454,7 +455,6 @@ def parse_text_to_structured(text: str) -> dict:
                     if m_single:
                         grade_map[sub][current_grade] = int(m_single.group(1))
 
-    # パターン3：入学願書などの「上の行に教科名が並び、次の行に数字が並ぶ」横列対応
     has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for idx, line in enumerate(lines[:-1]):
@@ -470,7 +470,6 @@ def parse_text_to_structured(text: str) -> dict:
                             grade_map[sub]["grade3"] = int(val)
                     break
 
-    # パターン4：見出しが取れなかった場合、同じ教科が3回出れば1〜3年、1回なら3年へ入れる
     has_any_grade = any(any(v[g] is not None for g in ("grade1", "grade2", "grade3")) for v in grade_map.values())
     if not has_any_grade:
         for sub in SUBJECTS:
@@ -651,20 +650,21 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         "読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。"
         "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れてください。\n"
         "2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。\n"
-        "3. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。"
+        "3. 【出席日数と欠席日数を絶対に取り違えない！】調査書の「出席日数（実際に登校した180〜200日前後の日数）」は必ず attendedDays に入れ、"
+        "休んだ日数の「欠席日数」だけを absentDays に入れてください。\n"
+        "4. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。"
         "書かれている学年の reason だけに入れ、他は \"\" にしてください。\n"
-        "4. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、"
-        "必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！1年次を grade3 に入れたり、2年・3年を省略したりしないこと"
-        "（※学年が1つだけの単年度表のときだけ grade3 に入れ、他は null）。\n"
-        "5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
-        "6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
-        "【出力JSON形式（1年・2年・3年すべて埋まった調査書の例）】\n"
+        "5. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、"
+        "必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！\n"
+        "6. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
+        "7. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
+        "【出力JSON形式】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
         '"activities":{"clubActivity":"","studentCouncil":""},'
-        '"attendance":{"grade1":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
-        '"grade2":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
-        '"grade3":{"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
+        '"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
+        '"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
+        '"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
         '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
         f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科（最大9教科すべて）を出力してください。"
