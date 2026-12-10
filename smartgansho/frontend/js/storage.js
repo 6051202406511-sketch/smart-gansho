@@ -196,9 +196,18 @@ window.SmartGansho.Storage = (() => {
       t3 += Number(g.grade3) || 0;
     });
     r.totals = { totalGrade1: t1, totalGrade2: t2, totalGrade3: t3, grandTotal: t1 + t2 + t3 };
-    const a1 = Number(r.attendance.grade1.absentDays) || 0;
-    const a2 = Number(r.attendance.grade2.absentDays) || 0;
-    const a3 = Number(r.attendance.grade3.absentDays) || 0;
+
+    const g1 = r.attendance.grade1 || {};
+    const g2 = r.attendance.grade2 || {};
+    const g3 = r.attendance.grade3 || {};
+    g1.attendedDays = Number(g1.attendedDays) || 0;
+    g2.attendedDays = Number(g2.attendedDays) || 0;
+    g3.attendedDays = Number(g3.attendedDays) || 0;
+
+    const a1 = Number(g1.absentDays) || 0;
+    const a2 = Number(g2.absentDays) || 0;
+    const a3 = Number(g3.absentDays) || 0;
+    r.attendance.totalAttendedDays = g1.attendedDays + g2.attendedDays + g3.attendedDays;
     r.attendance.totalAbsentDays = a1 + a2 + a3;
     r.attendance.hasAttendanceAlert = r.attendance.totalAbsentDays >= 30 || a3 >= 15;
     return r;
@@ -313,7 +322,9 @@ window.SmartGansho.Exporter = (() => {
     const headers = [
       '確認状態', '受検番号', '氏名', 'フリガナ', '生年月日', '性別', '出身中学校名', '3年内申計', '3年間総合計',
       ...Config.SUBJECTS.flatMap((s) => [`${s}(1年)`, `${s}(2年)`, `${s}(3年)`]),
-      '1年欠席', '2年欠席', '3年欠席', '欠席合計', '部活動', '生徒会', '志望理由', '総合所見',
+      '1年出席', '2年出席', '3年出席', '出席合計',
+      '1年欠席', '2年欠席', '3年欠席', '欠席合計',
+      '部活動', '生徒会', '志望理由', '総合所見',
     ];
     const rows1 = [headers, ...reports.map((r) => [
       r.isConfirmed ? '確認完了' : '未確認', r.studentInfo.examNumber, r.studentInfo.name, r.studentInfo.nameKana,
@@ -322,6 +333,7 @@ window.SmartGansho.Exporter = (() => {
         const g = r.grades.find((x) => x.subject === s);
         return [g?.grade1 ?? '', g?.grade2 ?? '', g?.grade3 ?? ''];
       }),
+      r.attendance.grade1.attendedDays || 0, r.attendance.grade2.attendedDays || 0, r.attendance.grade3.attendedDays || 0, r.attendance.totalAttendedDays || 0,
       r.attendance.grade1.absentDays, r.attendance.grade2.absentDays, r.attendance.grade3.absentDays, r.attendance.totalAbsentDays,
       r.activities.clubActivity, r.activities.studentCouncil, r.remarks.recommendationReason, r.remarks.comprehensiveNotes,
     ])];
@@ -337,10 +349,10 @@ window.SmartGansho.Exporter = (() => {
 
   function exportCsv(reports) {
     const rows = [
-      ['確認状態', '受検番号', '氏名', 'フリガナ', '生年月日', '出身中学校', '3年内申計', '欠席計', '志望理由', '総合所見'],
+      ['確認状態', '受検番号', '氏名', 'フリガナ', '生年月日', '出身中学校', '3年内申計', '出席計', '欠席計', '志望理由', '総合所見'],
       ...reports.map((r) => [
         r.isConfirmed ? '確認完了' : '未確認', r.studentInfo.examNumber, r.studentInfo.name, r.studentInfo.nameKana,
-        r.studentInfo.birthDate, r.studentInfo.middleSchoolName, r.totals.totalGrade3, r.attendance.totalAbsentDays,
+        r.studentInfo.birthDate, r.studentInfo.middleSchoolName, r.totals.totalGrade3, r.attendance.totalAttendedDays || 0, r.attendance.totalAbsentDays,
         r.remarks.recommendationReason, r.remarks.comprehensiveNotes,
       ]),
     ];
