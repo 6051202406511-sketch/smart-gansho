@@ -21,7 +21,7 @@ body {
 }
 header {
   background: var(--card); border-bottom: 1px solid var(--border);
-  position: sticky; top: 0; z-index: 20; padding: 12px 16px;
+  padding: 12px 16px;
 }
 .container { max-width: 1280px; margin: 0 auto; width: 100%; }
 .header-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -75,7 +75,7 @@ main { flex: 1; padding: 20px 16px; }
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
   gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 12px;
 }
-.grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.grid-2 { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
 @media (min-width: 960px) { .grid-2 { grid-template-columns: 5fr 7fr; } }
 .check-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 12px 0; }
 @media (min-width: 768px) { .check-grid { grid-template-columns: repeat(3, 1fr); } }
@@ -90,19 +90,31 @@ main { flex: 1; padding: 20px 16px; }
 .mask-rect { position: absolute; background: #000; border: 1px solid rgba(255,255,255,0.45); pointer-events: none; }
 .mask-draft { position: absolute; background: rgba(0,0,0,0.7); border: 2px dashed #fbbf24; pointer-events: none; }
 .report-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.verify-sticky-card {
+  position: sticky;
+  top: 8px;
+  z-index: 15;
+}
 .verify-img-head, .verify-form-head {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;
 }
 .verify-img-box {
   overflow: auto;
-  max-height: 75vh;
-  min-height: 360px;
+  max-height: 36vh;
+  min-height: 200px;
   background: var(--card-sub);
   padding: 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
   cursor: grab;
   user-select: none;
+}
+@media (min-width: 960px) {
+  .verify-sticky-card { top: 12px; }
+  .verify-img-box {
+    max-height: calc(100vh - 150px);
+    min-height: 360px;
+  }
 }
 .verify-img-box:active { cursor: grabbing; }
 .verify-img-box img {
