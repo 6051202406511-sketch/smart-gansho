@@ -57,7 +57,8 @@
     cameraFacing: 'environment',
     cameraDevices: [],
     cameraDeviceIdx: 0,
-    cameraShotCount: 0,
+    cameraRotation: 0,
+    cameraShotIds: [],
   };
 
   function applyFontScale(scale) {
@@ -447,7 +448,6 @@
         ins[4].oninput = () => { g.reason = ins[4].value; refreshStep2Warnings(rep); persistReports(); };
 
         const reasonBox = ins[4].parentElement;
-        // 出席⇔欠席の数字を1クリックで入れ替えるボタン
         const btnSwapAtt = document.createElement('button');
         btnSwapAtt.type = 'button'; btnSwapAtt.className = 'btn'; btnSwapAtt.style.padding = '4px 8px';
         btnSwapAtt.title = `${label}の出席日数と欠席日数を入れ替え`; btnSwapAtt.textContent = '⇄';
@@ -622,10 +622,26 @@
 
   async function pollInboxOnce() {
     try {
-      const res = await fetch(`${Config.API_BASE}/api/inbox/poll`);
+      const res = await fetch(`${Config.API_BASE}/api/inbox/poll?stagedCount=${state.stagedDocs.length}`);
       if (!res.ok) return;
       const json = await res.json();
       const items = json.items || [];
+      const revokedIds = json.revokedIds || [];
+      let changed = false;
+
+      if (revokedIds.length > 0) {
+        const before = state.stagedDocs.length;
+        state.stagedDocs = state.stagedDocs.filter((d) => !revokedIds.includes(d.id));
+        if (state.stagedDocs.length < before) {
+          if (!state.stagedDocs.some((d) => d.id === state.selectedStagedId)) {
+            state.selectedStagedId = state.stagedDocs[0]?.id || null;
+          }
+          state.qrReceivedCount = Math.max(0, state.qrReceivedCount - (before - state.stagedDocs.length));
+          showToast('📱 スマホ側で直前の1枚が取り消されました。');
+          changed = true;
+        }
+      }
+
       if (items.length > 0) {
         items.forEach((it) => {
           state.stagedDocs.push({
@@ -637,11 +653,17 @@
           if (!state.selectedStagedId) state.selectedStagedId = it.id;
         });
         state.qrReceivedCount += items.length;
-        const stEl = document.getElementById('qrReceivedStatus');
-        if (stEl) stEl.textContent = `✓ スマホから ${state.qrReceivedCount}枚 受信済み（「読み取り前の準備」に追加されました）`;
         showToast(`📱 スマホから ${items.length}枚 の書類を受信しました！`);
-        renderAll();
+        changed = true;
       }
+
+      const stEl = document.getElementById('qrReceivedStatus');
+      if (stEl) {
+        stEl.textContent = state.qrReceivedCount > 0
+          ? `✓ スマホから ${state.qrReceivedCount}枚 受信済み（「読み取り前の準備」に追加されました）`
+          : '受信待機中...（スマホから送ると自動で「読み取り前の準備」に追加されます）';
+      }
+      if (changed) renderAll();
     } catch {}
   }
 
@@ -675,6 +697,24 @@
     box.addEventListener('pointercancel', endDrag);
   })();
 
+  // --- USB書画カメラ・PCカメラ機能（向き回転・ガイド枠・スペースキー連写・直前取り消し） ---
+  function updateCameraPreviewTransform() {
+    const video = byId('cameraVideo');
+    const rotBtn = byId('btnRotateCamera');
+    if (rotBtn) rotBtn.textContent = `↻ 向きを合わせる (${state.cameraRotation}°)`;
+    if (video) {
+      const scale = (state.cameraRotation === 90 || state.cameraRotation === 270) ? 0.72 : 1;
+      video.style.transform = `rotate(${state.cameraRotation}deg) scale(${scale})`;
+    }
+  }
+
+  function updateCameraButtons() {
+    const cc = byId('cameraCapturedCount');
+    if (cc) cc.textContent = `今回の撮影：${state.cameraShotIds.length}枚`;
+    const undoBtn = byId('btnUndoCameraShot');
+    if (undoBtn) undoBtn.disabled = state.cameraShotIds.length === 0;
+  }
+
   function stopCamera() {
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach((t) => t.stop());
@@ -693,15 +733,15 @@
     if (captureBtn) captureBtn.disabled = true;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      if (errText) errText.textContent = 'この接続方法ではブラウザ内のライブカメラが使えません（下のボタンから端末のカメラを使えます）。';
+      if (errText) errText.textContent = 'この接続方法ではブラウザ内のライブカメラが使えません（下のボタンから取り込めます）。';
       if (errBox) errBox.classList.remove('hidden');
       return;
     }
 
     try {
       const videoConstraint = useDeviceId && state.cameraDevices[state.cameraDeviceIdx]
-        ? { deviceId: { exact: state.cameraDevices[state.cameraDeviceIdx].deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-        : { facingMode: { ideal: state.cameraFacing }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+        ? { deviceId: { exact: state.cameraDevices[state.cameraDeviceIdx].deviceId }, width: { ideal: 2560 }, height: { ideal: 1440 } }
+        : { facingMode: { ideal: state.cameraFacing }, width: { ideal: 2560 }, height: { ideal: 1440 } };
 
       const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
       state.cameraStream = stream;
@@ -712,15 +752,50 @@
         await video.play();
       }
       if (captureBtn) captureBtn.disabled = false;
+      updateCameraPreviewTransform();
 
       if (navigator.mediaDevices.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
         state.cameraDevices = devices.filter((d) => d.kind === 'videoinput');
       }
     } catch (err) {
-      if (errText) errText.textContent = `カメラを起動できませんでした（${err.message || err.name}）。カメラの許可を確認するか、下のボタンから端末のカメラをお使いください。`;
+      if (errText) errText.textContent = `カメラを起動できませんでした（${err.message || err.name}）。USB書画カメラの接続やカメラ許可を確認してください。`;
       if (errBox) errBox.classList.remove('hidden');
     }
+  }
+
+  function captureFromPcCamera() {
+    const video = byId('cameraVideo');
+    if (!video || !state.cameraStream) return;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) {
+      showToast('カメラ映像の準備中です。少し待ってからもう一度押してください。');
+      return;
+    }
+    const rot = state.cameraRotation;
+    const cv = document.createElement('canvas');
+    cv.width = (rot === 90 || rot === 270) ? vh : vw;
+    cv.height = (rot === 90 || rot === 270) ? vw : vh;
+    const ctx = cv.getContext('2d');
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    ctx.drawImage(video, -vw / 2, -vh / 2);
+
+    const shotNo = state.cameraShotIds.length + 1;
+    const timeStr = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+    const id = `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    state.stagedDocs.push({
+      id,
+      fileName: `カメラ撮影_${shotNo}_${timeStr}.jpg`,
+      rawDataUrl: cv.toDataURL('image/jpeg', 0.92),
+      redactions: [],
+    });
+    state.cameraShotIds.push(id);
+    if (!state.selectedStagedId) state.selectedStagedId = id;
+    updateCameraButtons();
+    showToast(`${shotNo}枚目を撮影して追加しました。`);
+    renderStep1();
   }
 
   function closeCameraModal() {
@@ -1394,15 +1469,15 @@
     e.target.value = '';
   });
 
+  // 書画カメラ・PCカメラ操作
   onId('btnOpenCamera', 'onclick', async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const cfi = byId('cameraFileInput');
       if (cfi) cfi.click();
       return;
     }
-    state.cameraShotCount = 0;
-    const cc = byId('cameraCapturedCount');
-    if (cc) cc.textContent = '今回の撮影：0枚';
+    state.cameraShotIds = [];
+    updateCameraButtons();
     const cm = byId('cameraModal');
     if (cm) cm.classList.add('open');
     await startCamera(false);
@@ -1418,34 +1493,30 @@
     }
   });
 
-  onId('btnCapturePhoto', 'onclick', () => {
-    const video = byId('cameraVideo');
-    if (!video) return;
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    if (!vw || !vh) {
-      showToast('カメラ映像の準備中です。少し待ってからもう一度押してください。');
-      return;
-    }
-    const cv = document.createElement('canvas');
-    cv.width = vw;
-    cv.height = vh;
-    cv.getContext('2d').drawImage(video, 0, 0, vw, vh);
+  onId('btnRotateCamera', 'onclick', () => {
+    state.cameraRotation = (state.cameraRotation + 90) % 360;
+    updateCameraPreviewTransform();
+  });
 
-    state.cameraShotCount += 1;
-    const timeStr = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-    const doc = {
-      id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      fileName: `カメラ撮影_${state.cameraShotCount}_${timeStr}.jpg`,
-      rawDataUrl: cv.toDataURL('image/jpeg', 0.92),
-      redactions: [],
-    };
-    state.stagedDocs.push(doc);
-    if (!state.selectedStagedId) state.selectedStagedId = doc.id;
-    const cc = byId('cameraCapturedCount');
-    if (cc) cc.textContent = `今回の撮影：${state.cameraShotCount}枚`;
-    showToast(`${state.cameraShotCount}枚目を撮影して追加しました。`);
-    renderStep1();
+  onId('btnUndoCameraShot', 'onclick', () => {
+    const lastId = state.cameraShotIds.pop();
+    if (!lastId) return;
+    state.stagedDocs = state.stagedDocs.filter((d) => d.id !== lastId);
+    if (state.selectedStagedId === lastId) state.selectedStagedId = state.stagedDocs[0]?.id || null;
+    updateCameraButtons();
+    renderAll();
+    showToast('直前の1枚を取り消しました。');
+  });
+
+  onId('btnCapturePhoto', 'onclick', captureFromPcCamera);
+
+  window.addEventListener('keydown', (e) => {
+    const cm = document.getElementById('cameraModal');
+    if (!cm || !cm.classList.contains('open')) return;
+    if ((e.code === 'Space' || e.key === ' ') && !e.repeat) {
+      e.preventDefault();
+      captureFromPcCamera();
+    }
   });
 
   onId('btnCloseCamera', 'onclick', closeCameraModal);
