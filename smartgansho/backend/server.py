@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -12,7 +13,7 @@ import webbrowser
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,9 +42,12 @@ IS_LAN_MODE = False
 IS_HTTPS_ACTIVE = False
 ACTIVE_PORT = 8000
 
-# スマホから送られた写真を一時的に受け取るメモリ上のトレイ（ディスクには保存しない）
+# 誤送信防止用ワンタイムトークンと、メモリ上の受信トレイ
 INBOX_LOCK = threading.Lock()
+SESSION_TOKEN = secrets.token_hex(4)
 INBOX_ITEMS: list[dict] = []
+INBOX_REVOKED_IDS: list[str] = []
+PC_STAGED_COUNT = 0
 
 app = FastAPI(title="Smart 願書 ローカルOCRサーバー")
 
@@ -75,6 +79,12 @@ class VaultSaveRequest(BaseModel):
 class InboxUploadRequest(BaseModel):
     fileName: str
     dataUrl: str
+    token: str = ""
+
+
+class InboxUndoRequest(BaseModel):
+    itemId: str
+    token: str = ""
 
 
 def get_safe_vault_dir() -> Path:
@@ -83,7 +93,7 @@ def get_safe_vault_dir() -> Path:
     elif sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        base = Path.home() / ".local" / "share"
     return base / "SmartGansho" / "data"
 
 
@@ -156,7 +166,6 @@ def serve_index():
 
 @app.get("/cam")
 def serve_mobile_cam():
-    """スマホ専用の『撮ってPCに送るだけ』画面を配信する"""
     cam_path = FRONTEND_DIR / "mobile_cam.html"
     if not cam_path.exists():
         raise HTTPException(status_code=404, detail="frontend/mobile_cam.html が見つかりません。")
@@ -165,10 +174,11 @@ def serve_mobile_cam():
 
 @app.get("/api/qr")
 def api_qr():
-    """スマホ接続用URLとQRコード（SVG）を生成して返す"""
     scheme = "https" if IS_HTTPS_ACTIVE else "http"
     host = get_lan_ip() if IS_LAN_MODE else "127.0.0.1"
-    cam_url = f"{scheme}://{host}:{ACTIVE_PORT}/cam"
+    with INBOX_LOCK:
+        token = SESSION_TOKEN
+    cam_url = f"{scheme}://{host}:{ACTIVE_PORT}/cam?token={token}"
 
     svg_text = ""
     qr_error = ""
@@ -197,37 +207,66 @@ def api_qr():
 
 @app.post("/api/inbox/upload")
 def api_inbox_upload(req: InboxUploadRequest):
-    """スマホから撮影画像を受け取り、PCが取り出すまでメモリ上に一時保持する"""
     if not req.dataUrl or not req.dataUrl.startswith("data:image/"):
         raise HTTPException(status_code=400, detail="画像データが不正です。")
     with INBOX_LOCK:
-        # 暴走防止のため上限50枚
+        if req.token != SESSION_TOKEN:
+            raise HTTPException(
+                status_code=403,
+                detail="接続の合言葉が無効または更新されました。PCのQRコードをもう一度読み込んでください。",
+            )
         if len(INBOX_ITEMS) >= 50:
             INBOX_ITEMS.pop(0)
+        item_id = f"mob-{int(time.time() * 1000)}-{secrets.token_hex(2)}"
         item = {
-            "id": f"mob-{int(time.time() * 1000)}-{len(INBOX_ITEMS)}",
+            "id": item_id,
             "fileName": req.fileName or "スマホ撮影.jpg",
             "dataUrl": req.dataUrl,
         }
         INBOX_ITEMS.append(item)
-        queued = len(INBOX_ITEMS)
-    return {"ok": True, "queued": queued}
+        pc_total = PC_STAGED_COUNT + len(INBOX_ITEMS)
+    return {"ok": True, "id": item_id, "pcTotal": pc_total}
+
+
+@app.post("/api/inbox/undo")
+def api_inbox_undo(req: InboxUndoRequest):
+    """スマホ側から直前に送った1枚を取り消す"""
+    with INBOX_LOCK:
+        if req.token != SESSION_TOKEN:
+            raise HTTPException(status_code=403, detail="接続の合言葉が無効です。QRコードを読み直してください。")
+        before_len = len(INBOX_ITEMS)
+        remaining = [it for it in INBOX_ITEMS if it["id"] != req.itemId]
+        removed_from_inbox = len(remaining) < before_len
+        INBOX_ITEMS[:] = remaining
+        if not removed_from_inbox and req.itemId:
+            # すでにPC画面に取り込まれていた場合は取り消し指示をPCへ伝える
+            INBOX_REVOKED_IDS.append(req.itemId)
+        pc_total = max(0, PC_STAGED_COUNT + len(INBOX_ITEMS) - (0 if removed_from_inbox else 1))
+    return {"ok": True, "pcTotal": pc_total}
 
 
 @app.get("/api/inbox/poll")
-def api_inbox_poll():
-    """親PCがスマホからの写真を取り出し、サーバーメモリからは即削除する"""
+def api_inbox_poll(stagedCount: int = Query(0, ge=0)):
+    global PC_STAGED_COUNT
     with INBOX_LOCK:
+        PC_STAGED_COUNT = stagedCount
         items = list(INBOX_ITEMS)
         INBOX_ITEMS.clear()
-    return {"items": items}
+        revoked = list(INBOX_REVOKED_IDS)
+        INBOX_REVOKED_IDS.clear()
+    return {"items": items, "revokedIds": revoked}
 
 
 @app.delete("/api/inbox")
 def api_inbox_clear():
+    global SESSION_TOKEN, PC_STAGED_COUNT
     with INBOX_LOCK:
         count = len(INBOX_ITEMS)
         INBOX_ITEMS.clear()
+        INBOX_REVOKED_IDS.clear()
+        PC_STAGED_COUNT = 0
+        # 作業終了時はトークンも更新して古いQRコードからの誤送信を防ぐ
+        SESSION_TOKEN = secrets.token_hex(4)
     return {"cleared": count}
 
 
@@ -403,12 +442,11 @@ if __name__ == "__main__":
     print(f"このPCで開くURL   : {local_url}")
     if args.lan:
         lan_ip = get_lan_ip()
-        print(f"スマホ撮影用URL   : {scheme}://{lan_ip}:{args.port}/cam")
+        print(f"スマホ撮影用URL   : {scheme}://{lan_ip}:{args.port}/cam?token={SESSION_TOKEN}")
         if use_ssl:
             print("HTTPS 暗号化通信  : 有効（certs/cert.pem 使用）")
         else:
             print("HTTPS 暗号化通信  : 未設定（certs/cert.pem がないため HTTP で起動）")
-            print("※ スマホでライブカメラを使うには docs/HTTPS_SETUP.md を参考に証明書を作成してください。")
     else:
         print("※ 現在は「このPCのみ」アクセス可能です（スマホ連携時は start_windows_lan.bat を使用）。")
     print("※ 終了するときはこの黒い画面を閉じてください。")
