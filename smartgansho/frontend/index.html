@@ -82,9 +82,9 @@
       <h2 style="margin-top:0;">調査書・生徒報告書・入学願書を入れてください</h2>
       <p style="color:var(--muted);">画像をここにドラッグ＆ドロップするか、スマホ連携QRコード・PCカメラ・ファイル選択をしてください。</p>
       <div class="drop-actions">
-        <button id="btnOpenQrModal" type="button" class="btn btn-primary">📱 スマホで撮ってPCに送る（QR）</button>
+        <button id="btnOpenCamera" type="button" class="btn btn-success">📷 書画カメラ・PCカメラで撮影（★おすすめ）</button>
         <button id="btnSelectFiles" type="button" class="btn btn-primary">書類の写真を選ぶ</button>
-        <button id="btnOpenCamera" type="button" class="btn">📷 PCカメラで撮影</button>
+        <button id="btnOpenQrModal" type="button" class="btn btn-primary">📱 スマホで撮ってPCに送る（QR）</button>
         <button id="btnLoadSamples" type="button" class="btn">サンプル書類で試す（3名分）</button>
         <button id="btnResumeFile" type="button" class="btn">暗号化ファイルから再開</button>
         <button id="btnResumeVaultFrom1" type="button" class="btn hidden">専用フォルダから再開</button>
@@ -358,31 +358,40 @@
   </div>
 </div>
 
-<!-- PCカメラ撮影モーダル -->
+<!-- 書画カメラ・PCカメラ撮影モーダル -->
 <div id="cameraModal" class="modal-bg">
-  <div class="modal-card" style="max-width:680px;">
+  <div class="modal-card" style="max-width:740px;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-      <h3 style="margin:0;">書類をカメラで撮影</h3>
+      <h3 style="margin:0;">📷 書画カメラ・PCカメラで撮影</h3>
       <span id="cameraCapturedCount" style="font-size:0.94rem; font-weight:700; color:var(--primary);">今回の撮影：0枚</span>
     </div>
 
-    <div style="background:#000; border-radius:8px; overflow:hidden; text-align:center;">
-      <video id="cameraVideo" autoplay playsinline muted style="width:100%; max-height:58vh; display:block; object-fit:contain;"></video>
+    <div style="position:relative; background:#000; border-radius:8px; overflow:hidden; text-align:center; display:flex; align-items:center; justify-content:center; min-height:300px;">
+      <video id="cameraVideo" autoplay playsinline muted style="width:100%; max-height:54vh; display:block; object-fit:contain; transition:transform 0.15s;"></video>
+      <div style="position:absolute; inset:6% 8%; border:2px dashed rgba(250,204,21,0.85); border-radius:8px; pointer-events:none; display:flex; align-items:flex-end; justify-content:center;">
+        <span style="background:rgba(15,23,42,0.78); color:#fde047; font-size:0.78rem; font-weight:700; padding:2px 8px; border-radius:6px; margin-bottom:6px;">
+          枠いっぱいに書類を合わせてください
+        </span>
+      </div>
     </div>
 
     <div id="cameraErrorBox" class="banner-warn hidden" style="margin-top:10px;">
       <div id="cameraErrorText"></div>
-      <button id="btnFallbackNativeCamera" type="button" class="btn btn-primary" style="margin-top:8px;">端末の標準カメラで撮影する</button>
+      <button id="btnFallbackNativeCamera" type="button" class="btn btn-primary" style="margin-top:8px;">ファイル選択・標準カメラで取り込む</button>
     </div>
 
     <p style="font-size:0.86rem; color:var(--muted); margin:8px 0 12px;">
-      ※ 書類全体が枠内に収まるように合わせて「撮影して追加」を押してください。複数枚連続で撮影できます。
+      💡 <strong>[スペースキー]</strong> を押すだけでも連続撮影できます。カメラが逆さまのときは「↻ 向きを合わせる」で調整してください。
     </p>
 
     <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
-      <button id="btnSwitchCamera" type="button" class="btn">カメラ切替</button>
+      <div style="display:flex; flex-wrap:wrap; gap:6px;">
+        <button id="btnSwitchCamera" type="button" class="btn">カメラ切替</button>
+        <button id="btnRotateCamera" type="button" class="btn">↻ 向きを合わせる (0°)</button>
+        <button id="btnUndoCameraShot" type="button" class="btn" disabled>↩ 直前の1枚を取り消す</button>
+      </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
-        <button id="btnCapturePhoto" type="button" class="btn btn-success">📸 撮影して追加</button>
+        <button id="btnCapturePhoto" type="button" class="btn btn-success">📸 撮影して追加（Space）</button>
         <button id="btnCloseCamera" type="button" class="btn btn-primary">撮影終了（閉じる）</button>
       </div>
     </div>
