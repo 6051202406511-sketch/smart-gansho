@@ -267,18 +267,106 @@ window.SmartGansho.Exporter = (() => {
     }
     return s;
   }
+
+  // 文字の見た目幅を計算（全角2.15、半角1.1）
+  function measureTextWidth(val) {
+    const lines = String(val ?? '').split(/\r?\n/);
+    let maxW = 0;
+    for (const line of lines) {
+      let w = 0;
+      for (const ch of line) {
+        w += /[\x00-\x7F]/.test(ch) ? 1.1 : 2.15;
+      }
+      if (w > maxW) maxW = w;
+    }
+    return maxW;
+  }
+
+  function buildStylesXml() {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="2">' +
+        '<font><sz val="11"/><name val="Yu Gothic UI"/></font>' +
+        '<font><b/><sz val="11"/><name val="Yu Gothic UI"/></font>' +
+      '</fonts>' +
+      '<fills count="3">' +
+        '<fill><patternFill patternType="none"/></fill>' +
+        '<fill><patternFill patternType="gray125"/></fill>' +
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/><bgColor indexed="64"/></patternFill></fill>' +
+      '</fills>' +
+      '<borders count="2">' +
+        '<border><left/><right/><top/><bottom/><diagonal/></border>' +
+        '<border>' +
+          '<left style="thin"><color rgb="FFCBD5E1"/></left>' +
+          '<right style="thin"><color rgb="FFCBD5E1"/></right>' +
+          '<top style="thin"><color rgb="FFCBD5E1"/></top>' +
+          '<bottom style="thin"><color rgb="FFCBD5E1"/></bottom>' +
+          '<diagonal/>' +
+        '</border>' +
+      '</borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="4">' +
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>' +
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>' +
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+      '</cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+      '</styleSheet>';
+  }
+
   function buildSheetXml(rows) {
+    const colCount = rows[0] ? rows[0].length : 0;
+    const colWidths = [];
+    for (let ci = 0; ci < colCount; ci++) {
+      let maxW = 8;
+      for (let ri = 0; ri < rows.length; ri++) {
+        const w = measureTextWidth(rows[ri][ci]);
+        if (w > maxW) maxW = w;
+      }
+      // 最小10、最大44文字幅で余白+3を自動計算
+      colWidths.push(Math.min(44, Math.max(10, Math.ceil(maxW) + 3)));
+    }
+
+    const colsXml = colWidths.length > 0
+      ? '<cols>' + colWidths.map((w, ci) => `<col min="${ci + 1}" max="${ci + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>'
+      : '';
+
     const rXml = rows.map((row, ri) => {
+      const isHeader = ri === 0;
+      let maxLinesInRow = 1;
+
       const cells = row.map((val, ci) => {
         const ref = colName(ci) + (ri + 1);
-        if (typeof val === 'number' && Number.isFinite(val)) return `<c r="${ref}" t="n"><v>${val}</v></c>`;
+        const colW = colWidths[ci] || 14;
+        const w = measureTextWidth(val);
+        const lineBreaks = String(val ?? '').split(/\r?\n/).length;
+        const estLines = Math.max(lineBreaks, Math.ceil(w / Math.max(8, colW - 2)));
+        if (estLines > maxLinesInRow) maxLinesInRow = estLines;
+
+        if (!isHeader && typeof val === 'number' && Number.isFinite(val)) {
+          return `<c r="${ref}" s="3" t="n"><v>${val}</v></c>`;
+        }
         const safe = Utils.sanitizeExcelCell(val);
-        return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escXml(safe)}</t></is></c>`;
+        const styleIdx = isHeader ? 1 : 2;
+        return `<c r="${ref}" s="${styleIdx}" t="inlineStr"><is><t xml:space="preserve">${escXml(safe)}</t></is></c>`;
       }).join('');
-      return `<row r="${ri + 1}">${cells}</row>`;
+
+      const rowHeight = isHeader
+        ? Math.max(28, maxLinesInRow * 18 + 8)
+        : Math.min(180, Math.max(22, maxLinesInRow * 18 + 6));
+      return `<row r="${ri + 1}" ht="${rowHeight}" customHeight="1">${cells}</row>`;
     }).join('');
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rXml}</sheetData></worksheet>`;
+
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+      '<sheetFormatPr defaultRowHeight="22"/>' +
+      colsXml +
+      `<sheetData>${rXml}</sheetData>` +
+      '</worksheet>';
   }
+
   function buildZipBlob(entries) {
     const enc = new TextEncoder();
     const parts = [], centrals = [];
@@ -310,6 +398,7 @@ window.SmartGansho.Exporter = (() => {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
   }
+
   function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -338,10 +427,11 @@ window.SmartGansho.Exporter = (() => {
       r.activities.clubActivity, r.activities.studentCouncil, r.remarks.recommendationReason, r.remarks.comprehensiveNotes,
     ])];
     const blob = buildZipBlob([
-      { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: '[Content_Types].xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
       { name: '_rels/.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
       { name: 'xl/workbook.xml', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="調査書_名簿一覧" sheetId="1" r:id="rId1"/></sheets></workbook>' },
-      { name: 'xl/_rels/workbook.xml.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
+      { name: 'xl/_rels/workbook.xml.rels', content: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+      { name: 'xl/styles.xml', content: buildStylesXml() },
       { name: 'xl/worksheets/sheet1.xml', content: buildSheetXml(rows1) },
     ]);
     downloadBlob(blob, `高校入試_調査書名簿_${new Date().toISOString().slice(0, 10)}.xlsx`);
