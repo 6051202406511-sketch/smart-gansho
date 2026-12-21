@@ -273,7 +273,6 @@ def _normalize_gender_value(val: str) -> str:
 
 
 def _force_single_year_only(structured: dict) -> None:
-    """単年度願書の場合に1・2年次の値が入っていれば強制的に空にする"""
     att = structured.get("attendance")
     if isinstance(att, dict):
         for k in ("grade1", "grade2"):
@@ -756,7 +755,6 @@ def run_ollama(image_bytes: bytes, model: str, doc_type: str = "auto") -> dict:
     except Exception:
         structured = parse_text_to_structured(content, doc_type=doc_type)
 
-    # 願書（3年のみ）指定、または AI が「1・2年なし」と判定した場合は 1・2年を確実に空にする
     if doc_type == "application_1year" or (doc_type == "auto" and structured.get("hasGrade1And2") is False):
         _force_single_year_only(structured)
 
