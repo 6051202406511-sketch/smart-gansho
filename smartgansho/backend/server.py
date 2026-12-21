@@ -402,11 +402,11 @@ def api_ocr(
                 detail="利用可能なAIがまだ入っていません。画面の案内から自動インストールしてください。",
             )
 
-    try:
+   try:
         if selected_engine == "ndlocr":
-            result = run_ndlocr(image_bytes, ext)
+            result = run_ndlocr(image_bytes, ext, doc_type)
         elif selected_engine == "ollama":
-            result = run_ollama(image_bytes, ollama_model)
+            result = run_ollama(image_bytes, ollama_model, doc_type)
         else:
             raise HTTPException(status_code=400, detail=f"未対応のエンジン指定です: {engine}")
     finally:
