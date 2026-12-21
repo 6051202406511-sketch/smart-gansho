@@ -50,6 +50,7 @@
 <main class="container">
   <!-- STEP 1 -->
   <section id="viewStep1">
+    <div id="step1GradWarn" class="banner-warn hidden" style="border-color:var(--danger); color:var(--danger); font-weight:700;"></div>
     <div id="step1Banner" class="banner-warn hidden"></div>
 
     <div class="card ai-setting-card">
@@ -80,7 +81,7 @@
       <input id="cameraFileInput" type="file" accept="image/*" capture="environment" class="hidden" />
       <input id="resumeFileInput" type="file" accept=".sgansho,.json" class="hidden" />
       <h2 style="margin-top:0;">調査書・生徒報告書・入学願書を入れてください</h2>
-      <p style="color:var(--muted);">画像をここにドラッグ＆ドロップするか、スマホ連携QRコード・PCカメラ・ファイル選択をしてください。</p>
+      <p style="color:var(--muted);">USB書画カメラ（Webカメラ）を繋ぐだけで、通信設定なし・手ブレなしで一番きれいに読み取れます。スマホ連携やファイル選択も使えます。</p>
       <div class="drop-actions">
         <button id="btnOpenCamera" type="button" class="btn btn-success">📷 書画カメラ・PCカメラで撮影（★おすすめ）</button>
         <button id="btnSelectFiles" type="button" class="btn btn-primary">書類の写真を選ぶ</button>
@@ -166,7 +167,7 @@
           <div id="verifyImgBox" class="verify-img-box">
             <img id="verifyImage" alt="原本" />
             <p id="verifyNoImage" class="hidden" style="color:var(--muted); padding:40px 10px;">
-              作業終了または再読込されたテキストデータのため、元画像は消去されています（セキュリティ方針）。
+              作業終了により消去されたか、テキストのみの復元データのため、元画像は保持されていません（セキュリティ方針）。
             </p>
           </div>
           <p style="font-size:0.84rem; color:var(--muted); margin:6px 0 0;">
@@ -205,7 +206,10 @@
             </table>
           </div>
 
-          <h4 style="margin:16px 0 8px;">3. 成績・評定（1〜5 / 空欄可）<span id="gradeTotalBadge" style="margin-left:10px; color:var(--primary);"></span></h4>
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin:16px 0 8px;">
+            <h4 style="margin:0;">3. 成績・評定（1〜5 / 空欄可）<span id="gradeTotalBadge" style="margin-left:10px; color:var(--primary);"></span></h4>
+            <button id="btnClearGrades12" type="button" class="btn" style="padding:5px 10px; font-size:0.84rem;">1・2年を空欄にする（3年のみ残す）</button>
+          </div>
           <div style="overflow-x:auto;">
             <table>
               <thead><tr><th>教科</th><th>1年</th><th>2年</th><th>3年</th></tr></thead>
@@ -412,6 +416,12 @@
       <div id="mini1">○ 1. 画像の軽量化・黒塗り反映</div>
       <div id="mini2">○ 2. ローカルAI 文字読み取り</div>
       <div id="mini3">○ 3. 項目整理・要確認チェック</div>
+    </div>
+    <p style="font-size:0.82rem; color:var(--muted); margin:10px 0 6px;">
+      ※ 1枚読み終わるたびに自動で保存されています。
+    </p>
+    <div style="display:flex; justify-content:flex-end;">
+      <button id="btnAbortOcr" type="button" class="btn">ここで一旦中断して確認へ進む</button>
     </div>
   </div>
 </div>
