@@ -103,7 +103,6 @@
       wkLabel.style.color = expired ? 'var(--danger)' : 'var(--primary)';
     }
 
-    // Step 1 にも「基準日が過去になっている」安全警告を出す
     const gradWarn = document.getElementById('step1GradWarn');
     if (gradWarn) {
       if (expired) {
@@ -362,9 +361,7 @@
 
     const targetId = rep.id;
     let photoUrl = rep.imageDataUrl || '';
-    if (!photoUrl) {
-      photoUrl = await PhotoStore.loadPhoto(targetId);
-    }
+    if (!photoUrl) photoUrl = await PhotoStore.loadPhoto(targetId);
     if (state.selectedReportId !== targetId) return;
 
     if (photoUrl) {
@@ -1146,7 +1143,7 @@
     return JSON.parse(rep.replace(/,\s*([}\]])/g, '$1'));
   }
 
-async function callDirectOllama(base64Url, model, docType = 'auto') {
+  async function callDirectOllama(base64Url, model, docType = 'auto') {
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
     let gradeRule = '';
     let gradeExample = '{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}';
@@ -1172,6 +1169,7 @@ ${gradeRule}
 【出力JSON形式】
 {"hasGrade1And2":${docType === 'application_1year' ? 'false' : 'true'},"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[${gradeExample}],"uncertainFields":[],"reviewAlerts":[]}
 ※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科（最大9教科すべて）を出力してください。JSON以外は出力しないでください。`;
+
     const doFetch = (useThinkFalse) => {
       const body = {
         model, stream: false, keep_alive: '30m',
@@ -1199,7 +1197,7 @@ ${gradeRule}
     return parsed;
   }
 
-async function callBackendServer(base64Url, engineMode, model, docType = 'auto') {
+  async function callBackendServer(base64Url, engineMode, model, docType = 'auto') {
     const blob = Utils.dataUrlToBlob(base64Url);
     const form = new FormData();
     form.append('file', blob, 'masked_doc.jpg');
@@ -1228,22 +1226,6 @@ async function callBackendServer(base64Url, engineMode, model, docType = 'auto')
       return await callBackendServer(base64Url, 'auto', model, docType);
     } catch (serverErr) {
       if (serverErr.name === 'TypeError') return await callDirectOllama(base64Url, model, docType);
-      throw serverErr;
-    }
-  }
-  async function runAiOcr(base64Url) {
-    const modeEl = byId('aiEngineSelect');
-    const modelEl = byId('ollamaModelSelect');
-    const mode = modeEl ? modeEl.value : 'auto';
-    const model = modelEl ? modelEl.value : '';
-
-    if (mode === 'direct_ollama') return await callDirectOllama(base64Url, model);
-    if (mode === 'server_ndlocr' || mode === 'server_ollama') return await callBackendServer(base64Url, mode, model);
-
-    try {
-      return await callBackendServer(base64Url, 'auto', model);
-    } catch (serverErr) {
-      if (serverErr.name === 'TypeError') return await callDirectOllama(base64Url, model);
       throw serverErr;
     }
   }
@@ -1330,15 +1312,15 @@ async function callBackendServer(base64Url, engineMode, model, docType = 'auto')
     const act = raw?.activities || raw?.特別活動 || {};
     const rem = raw?.remarks || raw?.所見 || {};
 
+    const docTypeEl = document.getElementById('docTypeSelect');
+    const isSingleYearOnly = (docTypeEl && docTypeEl.value === 'application_1year') || (raw && raw.hasGrade1And2 === false);
+
     const toG = (v) => {
       if (v === null || v === undefined || v === '') return null;
       const half = String(v).replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
       const m = half.match(/[1-5]/);
       return m ? Number(m[0]) : null;
     };
-
-const docTypeEl = document.getElementById('docTypeSelect');
-    const isSingleYearOnly = (docTypeEl && docTypeEl.value === 'application_1year') || (raw && raw.hasGrade1And2 === false);
 
     const grades = Config.SUBJECTS.map((sub) => {
       const f = findGradeEntry(gradesSource, sub);
@@ -1374,7 +1356,6 @@ const docTypeEl = document.getElementById('docTypeSelect');
 
     const rawKana = toTextStr(info.nameKana ?? raw?.nameKana ?? raw?.['フリガナ'] ?? raw?.['ふりがな']);
 
-    // 画像は PhotoStore(IndexedDB) に逃がすため、レポート本体では imageDataUrl を空にして省メモリ化
     return Storage.recalcReport({
       id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       fileName: doc.fileName,
@@ -1394,8 +1375,8 @@ const docTypeEl = document.getElementById('docTypeSelect');
         middleSchoolName: toTextStr(info.middleSchoolName ?? raw?.middleSchoolName ?? raw?.['出身中学校'] ?? raw?.['出身中学校名']),
       },
       attendance: {
-        grade1: normAtt(pickAttGrade(attSource, 1)),
-        grade2: normAtt(pickAttGrade(attSource, 2)),
+        grade1: isSingleYearOnly ? { attendedDays: 0, absentDays: 0, lateCount: 0, earlyLeaveCount: 0, reason: '' } : normAtt(pickAttGrade(attSource, 1)),
+        grade2: isSingleYearOnly ? { attendedDays: 0, absentDays: 0, lateCount: 0, earlyLeaveCount: 0, reason: '' } : normAtt(pickAttGrade(attSource, 2)),
         grade3: normAtt(pickAttGrade(attSource, 3)),
         totalAttendedDays: 0,
         totalAbsentDays: 0,
@@ -1654,11 +1635,9 @@ const docTypeEl = document.getElementById('docTypeSelect');
     }
   });
 
-  // 1枚ずつ即保存・省メモリ(IndexedDB)・エラー時スキップ対応の読み取りループ
   onId('btnStartOcr', 'onclick', async () => {
     if (state.stagedDocs.length === 0) return;
 
-    // 削除基準日が過去ならブロックして事故防止
     if (Storage.isGradExpired(state.graduationDate)) {
       const label = Storage.formatDateWithWeekday ? Storage.formatDateWithWeekday(state.graduationDate) : state.graduationDate;
       alert(
@@ -1738,16 +1717,12 @@ const docTypeEl = document.getElementById('docTypeSelect');
       if (m3) m3.textContent = '⏳ 3. 安全領域へ1件ずつ保存中...';
 
       const rep = normalizeReport(raw, doc, msg);
-      if (imgUrl) {
-        await PhotoStore.savePhoto(rep.id, imgUrl);
-      }
+      if (imgUrl) await PhotoStore.savePhoto(rep.id, imgUrl);
 
-      // 1枚終わるごとに即追加＆即保存（途中で止まっても絶対消えない）
       state.reports.push(rep);
       if (!firstAddedId) firstAddedId = rep.id;
       persistReports();
 
-      // 終わった原本のメモリ参照を解放して次の1枚へ
       doc.rawDataUrl = '';
       state.stagedDocs.shift();
       processedCount += 1;
@@ -1822,7 +1797,6 @@ const docTypeEl = document.getElementById('docTypeSelect');
   bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; }, 'remarks.recommendationReason');
   bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; }, 'remarks.comprehensiveNotes');
 
-  // 1・2年次の評定を一括クリア（3年次のみの願書でAIが1・2年へコピーしたときの救済ボタン）
   onId('btnClearGrades12', 'onclick', () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
     if (!rep) return;
