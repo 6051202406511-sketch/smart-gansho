@@ -42,7 +42,6 @@ IS_LAN_MODE = False
 IS_HTTPS_ACTIVE = False
 ACTIVE_PORT = 8000
 
-# 誤送信防止用ワンタイムトークンと、メモリ上の受信トレイ
 INBOX_LOCK = threading.Lock()
 SESSION_TOKEN = secrets.token_hex(4)
 INBOX_ITEMS: list[dict] = []
@@ -230,7 +229,6 @@ def api_inbox_upload(req: InboxUploadRequest):
 
 @app.post("/api/inbox/undo")
 def api_inbox_undo(req: InboxUndoRequest):
-    """スマホ側から直前に送った1枚を取り消す"""
     with INBOX_LOCK:
         if req.token != SESSION_TOKEN:
             raise HTTPException(status_code=403, detail="接続の合言葉が無効です。QRコードを読み直してください。")
@@ -239,7 +237,6 @@ def api_inbox_undo(req: InboxUndoRequest):
         removed_from_inbox = len(remaining) < before_len
         INBOX_ITEMS[:] = remaining
         if not removed_from_inbox and req.itemId:
-            # すでにPC画面に取り込まれていた場合は取り消し指示をPCへ伝える
             INBOX_REVOKED_IDS.append(req.itemId)
         pc_total = max(0, PC_STAGED_COUNT + len(INBOX_ITEMS) - (0 if removed_from_inbox else 1))
     return {"ok": True, "pcTotal": pc_total}
@@ -265,7 +262,6 @@ def api_inbox_clear():
         INBOX_ITEMS.clear()
         INBOX_REVOKED_IDS.clear()
         PC_STAGED_COUNT = 0
-        # 作業終了時はトークンも更新して古いQRコードからの誤送信を防ぐ
         SESSION_TOKEN = secrets.token_hex(4)
     return {"cleared": count}
 
@@ -374,6 +370,7 @@ def api_ocr(
     file: UploadFile = File(...),
     engine: str = Form("auto"),
     ollama_model: str = Form(""),
+    doc_type: str = Form("auto"),
 ):
     started = time.perf_counter()
     image_bytes = file.file.read()
@@ -402,7 +399,7 @@ def api_ocr(
                 detail="利用可能なAIがまだ入っていません。画面の案内から自動インストールしてください。",
             )
 
-   try:
+    try:
         if selected_engine == "ndlocr":
             result = run_ndlocr(image_bytes, ext, doc_type)
         elif selected_engine == "ollama":
