@@ -79,8 +79,82 @@ window.SmartGansho.CryptoVault = (() => {
   return { encryptData, decryptData };
 })();
 
+// 60枚以上の大量書類でもメモリがパンクしないよう原本写真をIndexedDBへ退避する
+window.SmartGansho.PhotoStore = (() => {
+  const DB_NAME = 'SmartGanshoPhotoVault_v1';
+  const STORE = 'photos';
+
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('IndexedDB非対応')); return; }
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function savePhoto(id, dataUrl) {
+    if (!id || !dataUrl) return;
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put({ id, dataUrl, savedAt: Date.now() });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      });
+    } catch {}
+  }
+
+  async function loadPhoto(id) {
+    if (!id) return '';
+    try {
+      const db = await openDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).get(id);
+        req.onsuccess = () => { db.close(); resolve(req.result?.dataUrl || ''); };
+        req.onerror = () => { db.close(); resolve(''); };
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  async function deletePhoto(id) {
+    if (!id) return;
+    try {
+      const db = await openDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); resolve(); };
+      });
+    } catch {}
+  }
+
+  async function clearAllPhotos() {
+    try {
+      const db = await openDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).clear();
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); resolve(); };
+      });
+    } catch {}
+  }
+
+  return { savePhoto, loadPhoto, deletePhoto, clearAllPhotos };
+})();
+
 window.SmartGansho.Storage = (() => {
-  const { Config } = window.SmartGansho;
+  const { Config, PhotoStore } = window.SmartGansho;
   const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
   function toYmd(date) {
@@ -156,6 +230,7 @@ window.SmartGansho.Storage = (() => {
   function loadReports(graduationDate) {
     if (isGradExpired(graduationDate)) {
       localStorage.removeItem(Config.KEY_REPORTS);
+      PhotoStore.clearAllPhotos();
       return { reports: [], expiredDeleted: true };
     }
     try {
@@ -171,6 +246,7 @@ window.SmartGansho.Storage = (() => {
     localStorage.setItem(Config.KEY_GRAD_YM, normDate);
     if (isGradExpired(normDate)) {
       localStorage.removeItem(Config.KEY_REPORTS);
+      PhotoStore.clearAllPhotos();
       return { expiredDeleted: reports.length > 0 };
     }
     if (reports.length === 0) {
@@ -186,6 +262,7 @@ window.SmartGansho.Storage = (() => {
 
   function clearAllReports() {
     localStorage.removeItem(Config.KEY_REPORTS);
+    PhotoStore.clearAllPhotos();
   }
 
   function recalcReport(r) {
@@ -268,15 +345,12 @@ window.SmartGansho.Exporter = (() => {
     return s;
   }
 
-  // 文字の見た目幅を計算（全角2.15、半角1.1）
   function measureTextWidth(val) {
     const lines = String(val ?? '').split(/\r?\n/);
     let maxW = 0;
     for (const line of lines) {
       let w = 0;
-      for (const ch of line) {
-        w += /[\x00-\x7F]/.test(ch) ? 1.1 : 2.15;
-      }
+      for (const ch of line) w += /[\x00-\x7F]/.test(ch) ? 1.1 : 2.15;
       if (w > maxW) maxW = w;
     }
     return maxW;
@@ -324,7 +398,6 @@ window.SmartGansho.Exporter = (() => {
         const w = measureTextWidth(rows[ri][ci]);
         if (w > maxW) maxW = w;
       }
-      // 最小10、最大44文字幅で余白+3を自動計算
       colWidths.push(Math.min(44, Math.max(10, Math.ceil(maxW) + 3)));
     }
 
