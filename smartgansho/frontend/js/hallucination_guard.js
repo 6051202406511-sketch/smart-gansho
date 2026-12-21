@@ -29,31 +29,26 @@ window.SmartGansho.HallucinationGuard = (() => {
       suspects.push(...unknown);
       reasons.push(`読み取れなかった記号（${unknown.join(' ')}）が含まれています`);
     }
-
     const rare = uniqueChars(s.match(RARE_CONFUSABLE_RE));
     if (rare.length) {
       suspects.push(...rare);
       reasons.push(`誤認識されやすい珍しい漢字（${rare.join(' ')}）が含まれています（例: 来↔釆）`);
     }
-
     const variants = uniqueChars(s.match(NON_JP_VARIANT_RE));
     if (variants.length) {
       suspects.push(...variants);
       reasons.push(`簡体字・旧字体（${variants.join(' ')}）が混ざっています`);
     }
-
     const kanaMix = uniqueChars(s.match(KANA_IN_KANJI_RE));
     if (kanaMix.length) {
       suspects.push(...kanaMix);
       reasons.push(`漢字の中にカタカナ（${kanaMix.join(' ')}）が紛れています（例: 努力↔努カ）`);
     }
-
     const kanjiMix = uniqueChars(s.match(KANJI_IN_KANA_RE));
     if (kanjiMix.length) {
       suspects.push(...kanjiMix);
       reasons.push(`カタカナの中に漢字（${kanjiMix.join(' ')}）が紛れています`);
     }
-
     if (REPEAT_LOOP_RE.test(s)) {
       reasons.push('同じ言葉が不自然に繰り返されています（AIの誤読ループ疑い）');
     }
@@ -83,9 +78,7 @@ window.SmartGansho.HallucinationGuard = (() => {
       uncertainFields.add(field);
       const priority = { warn: 3, uncertain: 2, empty: 1 };
       const cur = fieldKinds[field];
-      if (!cur || priority[kind] > priority[cur]) {
-        fieldKinds[field] = kind;
-      }
+      if (!cur || priority[kind] > priority[cur]) fieldKinds[field] = kind;
     };
 
     const addWarn = (field, label, message, suspects = [], severity = 'high', kind = 'warn') => {
@@ -115,19 +108,13 @@ window.SmartGansho.HallucinationGuard = (() => {
       if (reasons.length > 0) {
         addWarn(field, label, `${label}：${reasons.join(' / ')}`, suspects, 'high', 'warn');
       } else if (aiUncertain.has(field)) {
-        addWarn(
-          field,
-          label,
-          `${label}：文字が薄い・崩れているためAIが「不安です（一応記入）」と報告しています`,
-          [],
-          'medium',
-          'uncertain',
-        );
+        addWarn(field, label, `${label}：文字が薄い・崩れているためAIが「不安です（一応記入）」と報告しています`, [], 'medium', 'uncertain');
       }
     });
 
-    // 出欠の文字検査・出席⇔欠席取り違え検知・学年ズレ検知
+    // 出欠チェック（取り違え・同じ日数のコピー検知含む）
     const nonEmptyReasons = [];
+    const attendedList = [];
     ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
       const g = rep.attendance?.[gk] || {};
       const reason = String(g.reason || '').trim();
@@ -138,47 +125,34 @@ window.SmartGansho.HallucinationGuard = (() => {
       const totalEvents = abs + late + early;
       const attField = `attendance.${gk}`;
 
+      if (attDays > 0) attendedList.push({ gk, idx, val: attDays });
       if (attDays > 250) {
-        addWarn(attField, `${idx + 1}年出席日数`, `${idx + 1}年次の出席日数（${attDays}日）が年間授業日数を超えています（桁の誤読確認）`, [], 'high', 'warn');
+        addWarn(attField, `${idx + 1}年出席日数`, `${idx + 1}年次の出席日数（${attDays}日）が年間授業日数を超えています`, [], 'high', 'warn');
       }
       if ((abs > 0 && attDays > 0 && abs > attDays) || (attDays === 0 && abs >= 30)) {
-        addWarn(
-          attField,
-          `${idx + 1}年出欠`,
-          `${idx + 1}年次：出席日数（${attDays}日）と欠席日数（${abs}日）を取り違えている可能性があります（右の [⇄] ボタンで即入れ替えできます）`,
-          [],
-          'high',
-          'warn',
-        );
+        addWarn(attField, `${idx + 1}年出欠`, `${idx + 1}年次：出席日数（${attDays}日）と欠席日数（${abs}日）を取り違えている可能性があります（[⇄]で即入替可）`, [], 'high', 'warn');
       } else if (abs > 120) {
-        addWarn(attField, `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます（桁の誤読確認）`, [], 'high', 'warn');
+        addWarn(attField, `${idx + 1}年欠席日数`, `${idx + 1}年欠席日数が ${abs}日 と大きすぎます`, [], 'high', 'warn');
       }
 
       if (reason) {
         nonEmptyReasons.push({ gk, idx, text: reason });
         const { suspects, reasons } = scanText(reason, { isSentence: true });
-        if (reasons.length > 0) {
-          addWarn(attField, `${idx + 1}年欠席理由`, `${idx + 1}年欠席理由：${reasons.join(' / ')}`, suspects, 'high', 'warn');
-        }
+        if (reasons.length > 0) addWarn(attField, `${idx + 1}年欠席理由`, `${idx + 1}年欠席理由：${reasons.join(' / ')}`, suspects, 'high', 'warn');
         if (totalEvents === 0) {
-          addWarn(
-            attField,
-            `${idx + 1}年出欠`,
-            `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（不要なら [×] で消してください）`,
-            [],
-            'high',
-            'warn',
-          );
+          addWarn(attField, `${idx + 1}年出欠`, `${idx + 1}年次は欠席・遅刻・早退がすべて0なのに理由（「${reason}」）が入っています（不要なら [×]）`, [], 'high', 'warn');
         }
       } else if (abs > 0 && abs <= 100) {
-        addWarn(
-          attField,
-          `${idx + 1}年出欠`,
-          `${idx + 1}年次に欠席（${abs}日）がありますが、欠席理由が空欄です（他学年から [↑][↓] で移動できるか確認してください）`,
-          [],
-          'medium',
-          'warn',
-        );
+        addWarn(attField, `${idx + 1}年出欠`, `${idx + 1}年次に欠席（${abs}日）がありますが理由が空欄です`, [], 'medium', 'warn');
+      }
+    });
+
+    // 同じ出席日数（例: 188日が1〜3年全部）がコピーされている場合を警告
+    const attCounts = {};
+    attendedList.forEach((x) => { attCounts[x.val] = (attCounts[x.val] || 0) + 1; });
+    attendedList.forEach((x) => {
+      if (attCounts[x.val] >= 2) {
+        addWarn(`attendance.${x.gk}`, `${x.idx + 1}年出席日数`, `${x.idx + 1}年次：複数の学年にまったく同じ出席日数（${x.val}日）が入っています（3年のみの記載をAIが他学年へコピーした可能性があります）`, [], 'high', 'warn');
       }
     });
 
@@ -186,14 +160,7 @@ window.SmartGansho.HallucinationGuard = (() => {
     nonEmptyReasons.forEach((x) => { reasonCounts[x.text] = (reasonCounts[x.text] || 0) + 1; });
     nonEmptyReasons.forEach((x) => {
       if (reasonCounts[x.text] >= 2) {
-        addWarn(
-          `attendance.${x.gk}`,
-          `${x.idx + 1}年欠席理由`,
-          `${x.idx + 1}年次：複数の学年にまったく同じ理由（「${x.text}」）が入っています（不要な学年は [×] で消してください）`,
-          [],
-          'high',
-          'warn',
-        );
+        addWarn(`attendance.${x.gk}`, `${x.idx + 1}年欠席理由`, `${x.idx + 1}年次：複数の学年にまったく同じ理由（「${x.text}」）が入っています（不要なら [×]）`, [], 'high', 'warn');
       }
     });
 
@@ -205,25 +172,11 @@ window.SmartGansho.HallucinationGuard = (() => {
       } else {
         const ev = String(rep.genderEvidence || '');
         if (!ev || !/(?:男|女|その他|M|F|male|female)/i.test(ev) || /(?:名前|氏名|推測)/.test(ev)) {
-          addWarn(
-            'studentInfo.gender',
-            '性別',
-            `性別が「${gender}」になっていますが明確な根拠がありません（名前からの推測に注意）`,
-            [],
-            'high',
-            'warn',
-          );
+          addWarn('studentInfo.gender', '性別', `性別が「${gender}」になっていますが明確な根拠がありません（名前からの推測に注意）`, [], 'high', 'warn');
         }
       }
       if (rawText && /男/.test(rawText) && /女/.test(rawText)) {
-        addWarn(
-          'studentInfo.gender',
-          '性別',
-          '性別：「男・女」の丸囲み様式の可能性があります。原本の丸印と見比べてください',
-          [],
-          'medium',
-          'uncertain',
-        );
+        addWarn('studentInfo.gender', '性別', '性別：「男・女」の丸囲み様式の可能性があります。原本と見比べてください', [], 'medium', 'uncertain');
       }
     }
 
@@ -239,11 +192,25 @@ window.SmartGansho.HallucinationGuard = (() => {
     const school = (rep.studentInfo?.middleSchoolName || '').trim();
     if (school && !/(?:中|校|学園|義務|中等)/.test(school)) addWarn('studentInfo.middleSchoolName', '出身中学校名', '出身中学校名：学校名らしい語が見当たりません', [], 'high', 'warn');
 
+    // 評定のチェック（抜け ＋ 1〜3年完全コピー検知！）
     const anyGradeAtAll = (rep.grades || []).some((g) => g.grade1 !== null || g.grade2 !== null || g.grade3 !== null);
     if (!anyGradeAtAll) {
       addWarn('grades', '成績・評定', '成績・評定：未記入（または読み取れませんでした）', [], 'medium', 'empty');
     } else {
       if (aiUncertain.has('grades')) addWarn('grades', '成績・評定', '成績・評定：一部が薄くAIが「不安です」と報告しています（原本確認）', [], 'medium', 'uncertain');
+
+      const filledGrades = (rep.grades || []).filter((g) => g.grade1 !== null && g.grade2 !== null && g.grade3 !== null);
+      if (filledGrades.length >= 3 && filledGrades.every((g) => g.grade1 === g.grade2 && g.grade2 === g.grade3)) {
+        addWarn(
+          'grades',
+          '成績・評定',
+          '1年・2年・3年の評定がすべての教科でまったく同じ数字になっています（3年次のみの願書をAIが1・2年にもコピーした可能性があります。右上の「1・2年を空欄にする」ボタンで消せます）',
+          [],
+          'high',
+          'warn',
+        );
+      }
+
       ['grade1', 'grade2', 'grade3'].forEach((gk, idx) => {
         const vals = (rep.grades || []).map((g) => g[gk]).filter((v) => v !== null && v !== undefined);
         if (vals.length > 0 && vals.length < 9) {
