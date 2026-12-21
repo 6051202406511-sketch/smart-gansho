@@ -1146,22 +1146,32 @@
     return JSON.parse(rep.replace(/,\s*([}\]])/g, '$1'));
   }
 
-  async function callDirectOllama(base64Url, model) {
+async function callDirectOllama(base64Url, model, docType = 'auto') {
     const cleanB64 = base64Url.replace(/^data:[^;]+;base64,/, '');
+    let gradeRule = '';
+    let gradeExample = '{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}';
+    if (docType === 'report_3years') {
+      gradeRule = '2. 【1・2・3年すべて読み取る！】この書類は3学年分が記載された調査書です。第1学年→grade1、第2学年→grade2、第3学年→grade3 に評定（1〜5）と出欠をすべて漏れなく読み取って入れてください。';
+    } else if (docType === 'application_1year') {
+      gradeRule = '2. 【3年のみ（単年度）】この書類は入学願書（3年のみ）です。評定の数字はすべて grade3 に入れ、grade1 と grade2 は必ず null にしてください（出欠も grade1, grade2 は 0）。';
+      gradeExample = '{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}';
+    } else {
+      gradeRule = '2. 【1・2年があるか自動判定！】1〜3年の3学年分の欄が並んでいる調査書なら hasGrade1And2 を true にして全学年読み取ってください。学年区分がない1行の願書なら必ず hasGrade1And2 を false にして、評定は grade3 のみ・grade1とgrade2は null にしてください（3年を1・2年にコピー厳禁！）。';
+    }
+
     const prompt = `日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、JSON形式のみで出力してください。
 
 【最重要ルール】
 1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 "" にせず、読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。自信がなければ uncertainFields に "remarks.recommendationReason" を入れてください。
-2. 【書いていない学年に絶対コピーしない！】「入学願書」のように3年次（または学年区分なしの1行）の評定・出欠しか書かれていない場合は、1年次（grade1）と2年次（grade2）は必ず null（出欠日数は 0）のままにしてください！3年次の数字を1年・2年にコピーすることは厳禁です。1年・2年・3年の欄がそれぞれ存在して書いてある場合だけ全学年に入れてください。
+${gradeRule}
 3. 【出席日数と欠席日数を取り違えない】出席日数（180〜200日前後）は attendedDays、休んだ「欠席日数」だけを absentDays に入れてください。
 4. 【出欠理由のコピー禁止】書かれている学年の reason だけに入れ、他の学年の reason は "" にしてください。
 5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
 6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
 
-【出力JSON形式（学年記載のない単年度願書の例：1年・2年は必ずnull）】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"uncertainFields":[],"reviewAlerts":[]}
+【出力JSON形式】
+{"hasGrade1And2":${docType === 'application_1year' ? 'false' : 'true'},"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[${gradeExample}],"uncertainFields":[],"reviewAlerts":[]}
 ※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科（最大9教科すべて）を出力してください。JSON以外は出力しないでください。`;
-
     const doFetch = (useThinkFalse) => {
       const body = {
         model, stream: false, keep_alive: '30m',
@@ -1189,12 +1199,13 @@
     return parsed;
   }
 
-  async function callBackendServer(base64Url, engineMode, model) {
+async function callBackendServer(base64Url, engineMode, model, docType = 'auto') {
     const blob = Utils.dataUrlToBlob(base64Url);
     const form = new FormData();
     form.append('file', blob, 'masked_doc.jpg');
     form.append('engine', engineMode === 'server_ndlocr' ? 'ndlocr' : (engineMode === 'server_ollama' ? 'ollama' : 'auto'));
     form.append('ollama_model', model || '');
+    form.append('doc_type', docType);
 
     const res = await fetch(`${Config.API_BASE}/api/ocr`, { method: 'POST', body: form });
     const json = await res.json();
@@ -1202,6 +1213,24 @@
     return { ...(json.structured || json), raw_text: json.raw_text || '' };
   }
 
+  async function runAiOcr(base64Url) {
+    const modeEl = byId('aiEngineSelect');
+    const modelEl = byId('ollamaModelSelect');
+    const docTypeEl = document.getElementById('docTypeSelect');
+    const mode = modeEl ? modeEl.value : 'auto';
+    const model = modelEl ? modelEl.value : '';
+    const docType = docTypeEl ? docTypeEl.value : 'auto';
+
+    if (mode === 'direct_ollama') return await callDirectOllama(base64Url, model, docType);
+    if (mode === 'server_ndlocr' || mode === 'server_ollama') return await callBackendServer(base64Url, mode, model, docType);
+
+    try {
+      return await callBackendServer(base64Url, 'auto', model, docType);
+    } catch (serverErr) {
+      if (serverErr.name === 'TypeError') return await callDirectOllama(base64Url, model, docType);
+      throw serverErr;
+    }
+  }
   async function runAiOcr(base64Url) {
     const modeEl = byId('aiEngineSelect');
     const modelEl = byId('ollamaModelSelect');
