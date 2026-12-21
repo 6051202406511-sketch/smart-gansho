@@ -1337,15 +1337,22 @@ async function callBackendServer(base64Url, engineMode, model, docType = 'auto')
       return m ? Number(m[0]) : null;
     };
 
+const docTypeEl = document.getElementById('docTypeSelect');
+    const isSingleYearOnly = (docTypeEl && docTypeEl.value === 'application_1year') || (raw && raw.hasGrade1And2 === false);
+
     const grades = Config.SUBJECTS.map((sub) => {
       const f = findGradeEntry(gradesSource, sub);
       if (f === null || f === undefined) return { subject: sub, grade1: null, grade2: null, grade3: null };
       if (typeof f === 'number' || typeof f === 'string') return { subject: sub, grade1: null, grade2: null, grade3: toG(f) };
-      if (Array.isArray(f)) return { subject: sub, grade1: toG(f[0]), grade2: toG(f[1]), grade3: toG(f[2] ?? f[0]) };
-      const g1 = toG(f.grade1 ?? f.year1 ?? f['1年'] ?? f['第1学年'] ?? f['1']);
-      const g2 = toG(f.grade2 ?? f.year2 ?? f['2年'] ?? f['第2学年'] ?? f['2']);
+      if (Array.isArray(f)) {
+        return isSingleYearOnly
+          ? { subject: sub, grade1: null, grade2: null, grade3: toG(f[2] ?? f[0]) }
+          : { subject: sub, grade1: toG(f[0]), grade2: toG(f[1]), grade3: toG(f[2] ?? f[0]) };
+      }
+      const g1 = isSingleYearOnly ? null : toG(f.grade1 ?? f.year1 ?? f['1年'] ?? f['第1学年'] ?? f['1']);
+      const g2 = isSingleYearOnly ? null : toG(f.grade2 ?? f.year2 ?? f['2年'] ?? f['第2学年'] ?? f['2']);
       const single = f.grade ?? f.score ?? f.value ?? f.rating ?? f['評定'];
-      const g3 = toG(f.grade3 ?? f.year3 ?? f['3年'] ?? f['第3学年'] ?? f['3'] ?? single);
+      const g3 = toG(f.grade3 ?? f.year3 ?? f['3年'] ?? f['第3学年'] ?? f['3'] ?? single ?? (isSingleYearOnly ? (f.grade1 ?? f.grade2) : null));
       return { subject: sub, grade1: g1, grade2: g2, grade3: g3 };
     });
 
