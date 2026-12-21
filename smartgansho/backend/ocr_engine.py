@@ -649,23 +649,21 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         "1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 \"\" にせず、"
         "読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。"
         "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れてください。\n"
-        "2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。\n"
-        "3. 【出席日数と欠席日数を絶対に取り違えない！】調査書の「出席日数（実際に登校した180〜200日前後の日数）」は必ず attendedDays に入れ、"
-        "休んだ日数の「欠席日数」だけを absentDays に入れてください。\n"
-        "4. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。"
-        "書かれている学年の reason だけに入れ、他は \"\" にしてください。\n"
-        "5. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、"
-        "必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！\n"
-        "6. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
-        "7. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
-        "【出力JSON形式】\n"
+        "2. 【書いていない学年に絶対コピーしない！】「入学願書」のように3年次（または学年区分なしの1行）の評定・出欠しか書かれていない場合は、"
+        "1年次（grade1）と2年次（grade2）は必ず null（出欠日数は 0）のままにしてください！3年次の数字を1年・2年にコピーすることは厳禁です。"
+        "1年・2年・3年の欄がそれぞれ存在して書いてある場合だけ全学年に入れてください。\n"
+        "3. 【出席日数と欠席日数を取り違えない】出席日数（180〜200日前後）は attendedDays、休んだ「欠席日数」だけを absentDays に入れてください。\n"
+        "4. 【出欠理由のコピー禁止】書かれている学年の reason だけに入れ、他の学年の reason は \"\" にしてください。\n"
+        "5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
+        "6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
+        "【出力JSON形式（学年記載のない単年度願書の例：1年・2年は必ずnull）】\n"
         '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
         '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
         '"activities":{"clubActivity":"","studentCouncil":""},'
         '"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
         '"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
-        '"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],'
+        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],'
         '"uncertainFields":[],"reviewAlerts":[]}\n'
         f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科（最大9教科すべて）を出力してください。"
     )
@@ -675,7 +673,7 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
             "model": model,
             "stream": False,
             "keep_alive": "30m",
-            "options": {"temperature": 0.0, "num_ctx": 4096, "num_predict": 3072},
+            "options": {"temperature": 0.0, "num_ctx": 4096, "num_predict": 2560},
             "messages": [{"role": "user", "content": prompt, "images": [img_b64]}],
         }
         if use_think_false:
