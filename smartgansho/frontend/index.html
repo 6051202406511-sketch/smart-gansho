@@ -66,7 +66,12 @@
           <option value="qwen3-vl:2b-instruct">qwen3-vl:2b-instruct（高速・推奨）</option>
           <option value="qwen2.5vl:3b">qwen2.5vl:3b（標準）</option>
           <option value="qwen3-vl:2b">qwen3-vl:2b</option>
-          <option value="gemma4:e2b">gemma4:e2b</option>
+         <option value="gemma4:e2b">gemma4:e2b</option>
+        </select>
+        <select id="docTypeSelect" class="inline-select" title="読み取る書類の種類">
+          <option value="auto">書類形式：自動判別（1〜3年 / 3年のみ）</option>
+          <option value="report_3years">書類形式：調査書（1・2・3年すべて読む）</option>
+          <option value="application_1year">書類形式：入学願書（3年のみ・単年度）</option>
         </select>
         <span id="ollamaStatusText" class="status-hint">未確認</span>
       </div>
