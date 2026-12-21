@@ -272,7 +272,24 @@ def _normalize_gender_value(val: str) -> str:
     return "未記載"
 
 
-def parse_text_to_structured(text: str) -> dict:
+def _force_single_year_only(structured: dict) -> None:
+    """単年度願書の場合に1・2年次の値が入っていれば強制的に空にする"""
+    att = structured.get("attendance")
+    if isinstance(att, dict):
+        for k in ("grade1", "grade2"):
+            att[k] = {"attendedDays": 0, "absentDays": 0, "lateCount": 0, "earlyLeaveCount": 0, "reason": ""}
+
+    grades = structured.get("grades")
+    if isinstance(grades, list):
+        for g in grades:
+            if isinstance(g, dict):
+                if g.get("grade3") is None:
+                    g["grade3"] = g.get("grade1") or g.get("grade2") or g.get("grade")
+                g["grade1"] = None
+                g["grade2"] = None
+
+
+def parse_text_to_structured(text: str, doc_type: str = "auto") -> dict:
     norm_text = _to_half_digits(text)
     lines = [line.strip() for line in norm_text.splitlines() if line.strip()]
 
@@ -487,7 +504,7 @@ def parse_text_to_structured(text: str) -> dict:
 
     grades = [v for v in grade_map.values() if any(v[g] is not None for g in ("grade1", "grade2", "grade3"))]
 
-    return {
+    result = {
         "studentInfo": {
             "examNumber": exam_no,
             "name": name,
@@ -504,9 +521,12 @@ def parse_text_to_structured(text: str) -> dict:
         "uncertainFields": uncertain_fields,
         "reviewAlerts": alerts,
     }
+    if doc_type == "application_1year":
+        _force_single_year_only(result)
+    return result
 
 
-def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
+def run_ndlocr(image_bytes: bytes, ext: str, doc_type: str = "auto") -> dict:
     cmd_base = find_ndlocr_command()
     if not cmd_base:
         raise HTTPException(status_code=503, detail="ndlocr-lite が未導入です。画面上部の「AI自動インストール」から導入できます。")
@@ -545,7 +565,7 @@ def run_ndlocr(image_bytes: bytes, ext: str) -> dict:
 
     return {
         "engine_used": "ndlocr-lite (CPU)",
-        "structured": parse_text_to_structured(raw_text),
+        "structured": parse_text_to_structured(raw_text, doc_type=doc_type),
         "raw_text": raw_text,
         "server_image_deleted": True,
     }
@@ -620,7 +640,59 @@ def _parse_json_with_repair(raw_text: str) -> dict:
     return json.loads(rep)
 
 
-def run_ollama(image_bytes: bytes, model: str) -> dict:
+def _build_ollama_prompt(doc_type: str) -> str:
+    if doc_type == "report_3years":
+        grade_rule = (
+            "2. 【1・2・3年すべて読み取る！】この書類は3学年分が記載された調査書です。"
+            "第1学年→grade1、第2学年→grade2、第3学年→grade3 に、評定（1〜5）と出欠をすべて漏れなく読み取って入れてください。\n"
+        )
+        grade_example = '{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}'
+        has_g12_field = '"hasGrade1And2":true,'
+    elif doc_type == "application_1year":
+        grade_rule = (
+            "2. 【3年のみ（単年度）】この書類は入学願書（3年のみ）です。"
+            "評定の数字はすべて grade3 に入れ、grade1 と grade2 は必ず null にしてください（出欠も grade1, grade2 は 0）。\n"
+        )
+        grade_example = '{"subject":"国語","grade1":null,"grade2":null,"grade3":4},{"subject":"数学","grade1":null,"grade2":null,"grade3":3}'
+        has_g12_field = '"hasGrade1And2":false,'
+    else:
+        grade_rule = (
+            "2. 【1・2年があるか自動判定！】最初に書類を見て、「1年評定・2年評定・3年評定（または第1学年〜第3学年）」のように"
+            "1・2年の欄も存在するなら hasGrade1And2 を true にして 1・2・3年すべて読み取ってください。"
+            "逆に「入学願書」のように学年区分がない1行の評定・出欠しか無ければ、必ず hasGrade1And2 を false にして、"
+            "評定は grade3 のみに入れ grade1 と grade2 は null にしてください（3年次の値を1・2年にコピー厳禁！）。\n"
+        )
+        grade_example = '{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}'
+        has_g12_field = '"hasGrade1And2":true,'
+
+    return (
+        "日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、"
+        "JSON形式のみで出力してください。\n\n"
+        "【最重要ルール】\n"
+        "1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 \"\" にせず、"
+        "読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。"
+        "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れてください。\n"
+        + grade_rule
+        + "3. 【出席日数と欠席日数を取り違えない】出席日数（180〜200日前後）は attendedDays、休んだ「欠席日数」だけを absentDays に入れてください。\n"
+        "4. 【出欠理由のコピー禁止】書かれている学年の reason だけに入れ、他の学年の reason は \"\" にしてください。\n"
+        "5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
+        "6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
+        "【出力JSON形式】\n"
+        "{"
+        + has_g12_field
+        + '"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
+        '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
+        '"activities":{"clubActivity":"","studentCouncil":""},'
+        '"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
+        '"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
+        '"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
+        f'"grades":[{grade_example}],'
+        '"uncertainFields":[],"reviewAlerts":[]}\n'
+        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科（最大9教科すべて）を出力してください。"
+    )
+
+
+def run_ollama(image_bytes: bytes, model: str, doc_type: str = "auto") -> dict:
     ok, models = get_ollama_models()
     if not ok:
         ok_start, msg = ensure_ollama_running()
@@ -642,31 +714,7 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
         raise HTTPException(status_code=400, detail="Ollama にモデルが入っていません。画面から自動インストールしてください。")
 
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
-    prompt = (
-        "日本の高校入試書類（入学願書・調査書・生徒報告書）から文字を正確に読み取り、"
-        "JSON形式のみで出力してください。\n\n"
-        "【最重要ルール】\n"
-        "1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 \"\" にせず、"
-        "読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。"
-        "自信がなければ uncertainFields に \"remarks.recommendationReason\" を入れてください。\n"
-        "2. 【書いていない学年に絶対コピーしない！】「入学願書」のように3年次（または学年区分なしの1行）の評定・出欠しか書かれていない場合は、"
-        "1年次（grade1）と2年次（grade2）は必ず null（出欠日数は 0）のままにしてください！3年次の数字を1年・2年にコピーすることは厳禁です。"
-        "1年・2年・3年の欄がそれぞれ存在して書いてある場合だけ全学年に入れてください。\n"
-        "3. 【出席日数と欠席日数を取り違えない】出席日数（180〜200日前後）は attendedDays、休んだ「欠席日数」だけを absentDays に入れてください。\n"
-        "4. 【出欠理由のコピー禁止】書かれている学年の reason だけに入れ、他の学年の reason は \"\" にしてください。\n"
-        "5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ \"\"。\n"
-        "6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ \"未記載\" にしてください。\n\n"
-        "【出力JSON形式（学年記載のない単年度願書の例：1年・2年は必ずnull）】\n"
-        '{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},'
-        '"remarks":{"recommendationReason":"","comprehensiveNotes":""},'
-        '"activities":{"clubActivity":"","studentCouncil":""},'
-        '"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
-        '"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},'
-        '"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},'
-        '"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],'
-        '"uncertainFields":[],"reviewAlerts":[]}\n'
-        f"※gradesのsubjectは「{'」「'.join(SUBJECTS)}」から記載のある全教科（最大9教科すべて）を出力してください。"
-    )
+    prompt = _build_ollama_prompt(doc_type)
 
     def post_chat(use_think_false: bool) -> requests.Response:
         payload = {
@@ -706,7 +754,11 @@ def run_ollama(image_bytes: bytes, model: str) -> dict:
     try:
         structured = _parse_json_with_repair(content)
     except Exception:
-        structured = parse_text_to_structured(content)
+        structured = parse_text_to_structured(content, doc_type=doc_type)
+
+    # 願書（3年のみ）指定、または AI が「1・2年なし」と判定した場合は 1・2年を確実に空にする
+    if doc_type == "application_1year" or (doc_type == "auto" and structured.get("hasGrade1And2") is False):
+        _force_single_year_only(structured)
 
     s_info = structured.get("studentInfo")
     if isinstance(s_info, dict):
