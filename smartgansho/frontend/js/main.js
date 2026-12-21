@@ -1,11 +1,12 @@
 (() => {
   const SG = window.SmartGansho || {};
-  const { Config, Utils, CryptoVault, Storage, Exporter, MaskEditor, HallucinationGuard } = SG;
+  const { Config, Utils, CryptoVault, PhotoStore, Storage, Exporter, MaskEditor, HallucinationGuard } = SG;
 
   const missingModules = [];
   if (!Config) missingModules.push('config.js');
   if (!Utils) missingModules.push('config.js (Utils)');
   if (!Storage) missingModules.push('storage.js');
+  if (!PhotoStore) missingModules.push('storage.js (PhotoStore)');
   if (!Exporter) missingModules.push('storage.js (Exporter)');
   if (!MaskEditor) missingModules.push('mask_editor.js');
 
@@ -49,6 +50,7 @@
     vaultInfo: null,
     timerId: null,
     elapsed: 0,
+    ocrAbortRequested: false,
     installPollId: null,
     inboxPollId: null,
     qrReceivedCount: 0,
@@ -91,13 +93,27 @@
 
     const wkIdx = Storage.getWeekdayIndex ? Storage.getWeekdayIndex(state.graduationDate) : null;
     if (wkSelect && wkIdx !== null) wkSelect.value = String(wkIdx);
-    if (wkLabel && Storage.formatDateWithWeekday) {
-      const formatted = Storage.formatDateWithWeekday(state.graduationDate);
-      const expired = Storage.isGradExpired(state.graduationDate);
+    const formatted = Storage.formatDateWithWeekday ? Storage.formatDateWithWeekday(state.graduationDate) : state.graduationDate;
+    const expired = Storage.isGradExpired(state.graduationDate);
+
+    if (wkLabel) {
       wkLabel.textContent = formatted
         ? `選択中：${formatted} まで保持${expired ? '（期限超過：自動削除対象）' : ''}`
         : '';
       wkLabel.style.color = expired ? 'var(--danger)' : 'var(--primary)';
+    }
+
+    // Step 1 にも「基準日が過去になっている」安全警告を出す
+    const gradWarn = document.getElementById('step1GradWarn');
+    if (gradWarn) {
+      if (expired) {
+        gradWarn.textContent =
+          `⚠ 【重要】現在「削除基準日」が過去（${formatted}）になっているため、読み取っても即自動削除されます！` +
+          `「③ 名簿保存して終了」タブで基準日を未来の日付に戻してから読み取りを行ってください。`;
+        gradWarn.classList.remove('hidden');
+      } else {
+        gradWarn.classList.add('hidden');
+      }
     }
   }
 
@@ -152,6 +168,7 @@
   }
 
   function renderStep1() {
+    renderGraduationControls();
     const go2 = byId('btnGoStep2From1');
     if (go2) {
       go2.classList.toggle('hidden', state.reports.length === 0);
@@ -291,15 +308,10 @@
         const sp = document.createElement('span');
         sp.className = 'warn-tag';
         const matchWarn = warnings.find((w) => w.field === key && w.suspects && w.suspects.length > 0);
-        if (matchWarn) {
-          sp.textContent = `⚠ 要注意（怪しい文字: ${matchWarn.suspects.join(' ')}）`;
-        } else if (fieldKinds[key] === 'empty') {
-          sp.textContent = '⚠ 未記入（原本確認）';
-        } else if (fieldKinds[key] === 'uncertain') {
-          sp.textContent = '⚠ 不安です（原本確認）';
-        } else {
-          sp.textContent = '⚠ 要注意（おかしな言葉・誤読確認）';
-        }
+        if (matchWarn) sp.textContent = `⚠ 要注意（怪しい文字: ${matchWarn.suspects.join(' ')}）`;
+        else if (fieldKinds[key] === 'empty') sp.textContent = '⚠ 未記入（原本確認）';
+        else if (fieldKinds[key] === 'uncertain') sp.textContent = '⚠ 不安です（原本確認）';
+        else sp.textContent = '⚠ 要注意（おかしな言葉・誤読確認）';
         lbl.appendChild(sp);
       }
     });
@@ -328,7 +340,7 @@
     if (grBadge) {
       const baseText = `3年計: ${rep.totals.totalGrade3}/45 ・ 総合計: ${rep.totals.grandTotal}/135`;
       if (isGradeWarn) {
-        const gLabel = fieldKinds.grades === 'empty' ? '⚠ 未記入' : '⚠ 不安・抜けあり';
+        const gLabel = fieldKinds.grades === 'empty' ? '⚠ 未記入' : (fieldKinds.grades === 'uncertain' ? '⚠ 不安・抜けあり' : '⚠ 要注意');
         grBadge.innerHTML = `${Utils.escapeHtml(baseText)} <span class="warn-tag">${gLabel}</span>`;
       } else {
         grBadge.textContent = baseText;
@@ -340,6 +352,30 @@
     const absentBadge = byId('absentTotalBadge');
     if (absentBadge) {
       absentBadge.textContent = `出席計: ${rep.attendance.totalAttendedDays || 0}日 / 欠席計: ${rep.attendance.totalAbsentDays}日`;
+    }
+  }
+
+  async function showVerifyPhotoForReport(rep) {
+    const vImg = byId('verifyImage');
+    const noImg = byId('verifyNoImage');
+    if (!vImg || !noImg) return;
+
+    const targetId = rep.id;
+    let photoUrl = rep.imageDataUrl || '';
+    if (!photoUrl) {
+      photoUrl = await PhotoStore.loadPhoto(targetId);
+    }
+    if (state.selectedReportId !== targetId) return;
+
+    if (photoUrl) {
+      vImg.src = photoUrl;
+      vImg.classList.remove('hidden');
+      noImg.classList.add('hidden');
+      applyVerifyZoomStyle();
+    } else {
+      vImg.src = '';
+      vImg.classList.add('hidden');
+      noImg.classList.remove('hidden');
     }
   }
 
@@ -370,19 +406,7 @@
     const vTitle = byId('verifyTitle');
     if (vTitle) vTitle.textContent = `読み取り内容の確認・修正（${rep.isConfirmed ? '確認完了' : '未確認'}）`;
 
-    const vImg = byId('verifyImage');
-    const noImg = byId('verifyNoImage');
-    if (vImg && noImg) {
-      if (rep.imageDataUrl) {
-        vImg.src = rep.imageDataUrl;
-        vImg.classList.remove('hidden');
-        noImg.classList.add('hidden');
-        applyVerifyZoomStyle();
-      } else {
-        vImg.classList.add('hidden');
-        noImg.classList.remove('hidden');
-      }
-    }
+    showVerifyPhotoForReport(rep);
 
     const emptyHint = '未記入（読み取れなかった場合は原本を見て入力）';
     ['f_name', 'f_nameKana', 'f_birthDate', 'f_middleSchoolName', 'f_examNumber', 'f_club', 'f_council', 'f_reason', 'f_notes']
@@ -607,7 +631,12 @@
       editBtn.onclick = () => { state.selectedReportId = r.id; state.step = 2; renderAll(); };
       const delBtn = document.createElement('button');
       delBtn.type = 'button'; delBtn.className = 'btn'; delBtn.style.marginLeft = '6px'; delBtn.textContent = '削除';
-      delBtn.onclick = () => { state.reports = state.reports.filter((x) => x.id !== r.id); persistReports(); renderAll(); };
+      delBtn.onclick = async () => {
+        state.reports = state.reports.filter((x) => x.id !== r.id);
+        await PhotoStore.deletePhoto(r.id);
+        persistReports();
+        renderAll();
+      };
       ops.appendChild(editBtn); ops.appendChild(delBtn);
       tbody.appendChild(tr);
     });
@@ -697,7 +726,6 @@
     box.addEventListener('pointercancel', endDrag);
   })();
 
-  // --- USB書画カメラ・PCカメラ機能（向き回転・ガイド枠・スペースキー連写・直前取り消し） ---
   function updateCameraPreviewTransform() {
     const video = byId('cameraVideo');
     const rotBtn = byId('btnRotateCamera');
@@ -1124,21 +1152,20 @@
 
 【最重要ルール】
 1. 「志望理由」「推薦理由」欄に文字が書かれている場合は、どんなに字が汚くても薄くても絶対に空欄 "" にせず、読める範囲で一番近い文字を必ずすべて remarks.recommendationReason に書いてください。自信がなければ uncertainFields に "remarks.recommendationReason" を入れてください。
-2. 薄い文字で自信がない他の項目も、空欄にせず一応記入した上で uncertainFields に項目名を入れてください。
-3. 【出席日数と欠席日数を絶対に取り違えない！】調査書の「出席日数（実際に登校した180〜200日前後の日数）」は必ず attendedDays に入れ、休んだ日数の「欠席日数」だけを absentDays に入れてください。
-4. 【出欠理由のコピー絶対禁止】ある1つの学年（例：2年だけ）に書かれた欠席理由を他の学年にコピーして1・2・3年すべてに入れないでください。書かれている学年の reason だけに入れ、他は "" にしてください。
-5. 【評定（grades）は1年・2年・3年を正確に分ける！】書類に「1年評定」「2年評定」「3年評定」のように学年ごとの評定がある場合は、必ず1年次→grade1、2年次→grade2、3年次→grade3 のすべてに入れてください！
-6. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
-7. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
+2. 【書いていない学年に絶対コピーしない！】「入学願書」のように3年次（または学年区分なしの1行）の評定・出欠しか書かれていない場合は、1年次（grade1）と2年次（grade2）は必ず null（出欠日数は 0）のままにしてください！3年次の数字を1年・2年にコピーすることは厳禁です。1年・2年・3年の欄がそれぞれ存在して書いてある場合だけ全学年に入れてください。
+3. 【出席日数と欠席日数を取り違えない】出席日数（180〜200日前後）は attendedDays、休んだ「欠席日数」だけを absentDays に入れてください。
+4. 【出欠理由のコピー禁止】書かれている学年の reason だけに入れ、他の学年の reason は "" にしてください。
+5. フリガナ（nameKana）は記載がある場合のみ【全角カタカナ】、無ければ ""。
+6. 【性別（gender）】絶対に氏名や写真から推測しないでください！明確な根拠があれば genderEvidence に書き、無ければ "未記載" にしてください。
 
-【出力JSON形式】
-{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":3,"grade2":4,"grade3":4},{"subject":"数学","grade1":4,"grade2":4,"grade3":5}],"uncertainFields":[],"reviewAlerts":[]}
+【出力JSON形式（学年記載のない単年度願書の例：1年・2年は必ずnull）】
+{"studentInfo":{"examNumber":"","name":"","nameKana":"","gender":"未記載","genderEvidence":"","birthDate":"","middleSchoolName":""},"remarks":{"recommendationReason":"","comprehensiveNotes":""},"activities":{"clubActivity":"","studentCouncil":""},"attendance":{"grade1":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade2":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""},"grade3":{"attendedDays":0,"absentDays":0,"lateCount":0,"earlyLeaveCount":0,"reason":""}},"grades":[{"subject":"国語","grade1":null,"grade2":null,"grade3":4}],"uncertainFields":[],"reviewAlerts":[]}
 ※gradesのsubjectは「${Config.SUBJECTS.join('」「')}」から記載のある全教科（最大9教科すべて）を出力してください。JSON以外は出力しないでください。`;
 
     const doFetch = (useThinkFalse) => {
       const body = {
         model, stream: false, keep_alive: '30m',
-        options: { temperature: 0.0, num_ctx: 4096, num_predict: 3072 },
+        options: { temperature: 0.0, num_ctx: 4096, num_predict: 2560 },
         messages: [{ role: 'user', content: prompt, images: [cleanB64] }],
       };
       if (useThinkFalse) body.think = false;
@@ -1267,7 +1294,7 @@
     return '未記載';
   }
 
-  function normalizeReport(raw, doc, imgUrl, fallbackMsg) {
+  function normalizeReport(raw, doc, fallbackMsg) {
     const info = raw?.studentInfo || raw?.基本情報 || {};
     const attSource = raw?.attendance || raw?.出欠 || raw?.出欠状況 || raw?.出欠の記録;
     const gradesSource = raw?.grades || raw?.評定 || raw?.各教科の学習の記録;
@@ -1311,10 +1338,11 @@
 
     const rawKana = toTextStr(info.nameKana ?? raw?.nameKana ?? raw?.['フリガナ'] ?? raw?.['ふりがな']);
 
+    // 画像は PhotoStore(IndexedDB) に逃がすため、レポート本体では imageDataUrl を空にして省メモリ化
     return Storage.recalcReport({
       id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       fileName: doc.fileName,
-      imageDataUrl: imgUrl,
+      imageDataUrl: '',
       rawOcrText: String(raw?.raw_text || raw?.rawOcrText || '').trim(),
       genderEvidence,
       genderManualVerified: false,
@@ -1469,7 +1497,6 @@
     e.target.value = '';
   });
 
-  // 書画カメラ・PCカメラ操作
   onId('btnOpenCamera', 'onclick', async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const cfi = byId('cameraFileInput');
@@ -1582,8 +1609,40 @@
     if (cur) { cur.redactions = []; renderStep1(); }
   });
 
+  onId('btnAbortOcr', 'onclick', () => {
+    state.ocrAbortRequested = true;
+    const btn = byId('btnAbortOcr');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '現在処理中の1枚が終わり次第停止します...';
+    }
+  });
+
+  // 1枚ずつ即保存・省メモリ(IndexedDB)・エラー時スキップ対応の読み取りループ
   onId('btnStartOcr', 'onclick', async () => {
     if (state.stagedDocs.length === 0) return;
+
+    // 削除基準日が過去ならブロックして事故防止
+    if (Storage.isGradExpired(state.graduationDate)) {
+      const label = Storage.formatDateWithWeekday ? Storage.formatDateWithWeekday(state.graduationDate) : state.graduationDate;
+      alert(
+        `【安全のため停止しました】\n現在、削除基準日が過去の日付（${label}）になっています。\n` +
+        `このまま読み取ると自動削除機能により結果が消えてしまいます。\n\n` +
+        `「③ 名簿保存して終了」タブで基準日を未来の日付（例：年度末）に直してから再度お試しください。`,
+      );
+      state.step = 3;
+      renderAll();
+      return;
+    }
+
+    const totalCount = state.stagedDocs.length;
+    state.ocrAbortRequested = false;
+    const abortBtn = byId('btnAbortOcr');
+    if (abortBtn) {
+      abortBtn.disabled = false;
+      abortBtn.textContent = 'ここで一旦中断して確認へ進む';
+    }
+
     const modal = byId('progressModal');
     if (modal) modal.classList.add('open');
     state.elapsed = 0;
@@ -1595,9 +1654,13 @@
     }, 1000);
 
     let fallbackWarn = '';
-    const added = [];
-    for (let i = 0; i < state.stagedDocs.length; i++) {
-      const doc = state.stagedDocs[i];
+    let processedCount = 0;
+    let firstAddedId = null;
+
+    while (state.stagedDocs.length > 0 && !state.ocrAbortRequested) {
+      const doc = state.stagedDocs[0];
+      const currentNo = processedCount + 1;
+
       const pc = byId('progCountText');
       const pb = byId('progBar');
       const ps = byId('progStageText');
@@ -1605,40 +1668,63 @@
       const m2 = byId('mini2');
       const m3 = byId('mini3');
 
-      if (pc) pc.textContent = `全 ${state.stagedDocs.length}件中 ${i + 1}件目を処理中`;
-      if (pb) pb.style.width = `${Math.round(((i + 0.2) / state.stagedDocs.length) * 100)}%`;
+      if (pc) pc.textContent = `全 ${totalCount}件中 ${currentNo}件目を処理中（残り ${state.stagedDocs.length}件）`;
+      if (pb) pb.style.width = `${Math.round(((processedCount + 0.2) / totalCount) * 100)}%`;
       if (ps) ps.textContent = '画像を軽量化しています...';
       if (m1) m1.textContent = '⏳ 1. 画像の軽量化・黒塗り反映';
       if (m2) m2.textContent = '○ 2. ローカルAI 文字読み取り';
-      if (m3) m3.textContent = '○ 3. 項目整理・要確認チェック';
+      if (m3) m3.textContent = '○ 3. 保存・要確認チェック';
 
-      const imgUrl = await MaskEditor.prepareImage(doc.rawDataUrl, doc.redactions);
+      let imgUrl = '';
+      let msg = '';
+      try {
+        imgUrl = await MaskEditor.prepareImage(doc.rawDataUrl, doc.redactions);
+      } catch (imgErr) {
+        imgUrl = doc.rawDataUrl || '';
+        msg = `画像変換警告: ${imgErr?.message || '元画像を使用'}`;
+      }
+
       if (m1) m1.textContent = '✓ 1. 画像の軽量化・黒塗り反映';
       if (m2) m2.textContent = '⏳ 2. ローカルAI で読み取り中...';
-      if (pb) pb.style.width = `${Math.round(((i + 0.55) / state.stagedDocs.length) * 100)}%`;
+      if (pb) pb.style.width = `${Math.round(((processedCount + 0.55) / totalCount) * 100)}%`;
       if (ps) ps.textContent = 'AIが文字を読み取っています...';
 
-      let raw = {}, msg = '';
+      let raw = {};
       try {
         raw = await runAiOcr(imgUrl);
       } catch (e) {
-        msg = e instanceof Error ? e.message : '接続エラー';
-        fallbackWarn = msg;
+        const errText = e instanceof Error ? e.message : '接続エラー';
+        msg = msg ? `${msg} / ${errText}` : errText;
+        fallbackWarn = errText;
       }
 
       if (m2) m2.textContent = '✓ 2. ローカルAI 文字読み取り';
-      if (m3) m3.textContent = '✓ 3. 項目整理・要確認チェック';
-      if (pb) pb.style.width = `${Math.round(((i + 1) / state.stagedDocs.length) * 100)}%`;
-      added.push(normalizeReport(raw, doc, imgUrl, msg));
+      if (m3) m3.textContent = '⏳ 3. 安全領域へ1件ずつ保存中...';
+
+      const rep = normalizeReport(raw, doc, msg);
+      if (imgUrl) {
+        await PhotoStore.savePhoto(rep.id, imgUrl);
+      }
+
+      // 1枚終わるごとに即追加＆即保存（途中で止まっても絶対消えない）
+      state.reports.push(rep);
+      if (!firstAddedId) firstAddedId = rep.id;
+      persistReports();
+
+      // 終わった原本のメモリ参照を解放して次の1枚へ
+      doc.rawDataUrl = '';
+      state.stagedDocs.shift();
+      processedCount += 1;
+
+      if (m3) m3.textContent = '✓ 3. 保存・要確認チェック';
+      if (pb) pb.style.width = `${Math.round((processedCount / totalCount) * 100)}%`;
+      renderHeader();
     }
 
     clearInterval(state.timerId);
     if (modal) modal.classList.remove('open');
-    state.reports.push(...added);
-    state.selectedReportId = added[0]?.id || state.selectedReportId;
-    state.stagedDocs = [];
-    state.selectedStagedId = null;
-    persistReports();
+    state.selectedStagedId = state.stagedDocs[0]?.id || null;
+    if (firstAddedId) state.selectedReportId = firstAddedId;
 
     const b1 = byId('step1Banner');
     if (b1) {
@@ -1652,7 +1738,11 @@
 
     state.step = 2;
     renderAll();
-    showToast(`${added.length}件の書類を読み取りました。原本と見比べて確認してください。`);
+    if (state.ocrAbortRequested && state.stagedDocs.length > 0) {
+      showToast(`${processedCount}件を保存して中断しました（残り ${state.stagedDocs.length}件は「① 書類を入れる」に残っています）。`);
+    } else {
+      showToast(`${processedCount}件の書類を読み取り・保存しました。原本と見比べて確認してください。`);
+    }
   });
 
   const bindField = (id, fn, fieldKey) => {
@@ -1696,6 +1786,18 @@
   bindField('f_reason', (r, v) => { r.remarks.recommendationReason = v; }, 'remarks.recommendationReason');
   bindField('f_notes', (r, v) => { r.remarks.comprehensiveNotes = v; }, 'remarks.comprehensiveNotes');
 
+  // 1・2年次の評定を一括クリア（3年次のみの願書でAIが1・2年へコピーしたときの救済ボタン）
+  onId('btnClearGrades12', 'onclick', () => {
+    const rep = state.reports.find((r) => r.id === state.selectedReportId);
+    if (!rep) return;
+    if (!confirm('1年次と2年次の評定をすべて空欄にして、3年次だけ残しますか？')) return;
+    rep.grades.forEach((g) => { g.grade1 = null; g.grade2 = null; });
+    Storage.recalcReport(rep);
+    persistReports();
+    renderStep2();
+    showToast('1年次・2年次の評定を空欄にしました。');
+  });
+
   onId('btnZoomIn', 'onclick', () => {
     state.zoom = Math.min(4.0, Math.round((state.zoom + 0.25) * 100) / 100);
     applyVerifyZoomStyle();
@@ -1708,10 +1810,13 @@
   onId('btnZoom200', 'onclick', () => { state.zoom = 2; applyVerifyZoomStyle(); });
   onId('btnRotate', 'onclick', async () => {
     const rep = state.reports.find((r) => r.id === state.selectedReportId);
-    if (!rep || !rep.imageDataUrl) return;
+    if (!rep) return;
+    const currentUrl = rep.imageDataUrl || await PhotoStore.loadPhoto(rep.id);
+    if (!currentUrl) return;
     try {
-      rep.imageDataUrl = await rotateDataUrl90(rep.imageDataUrl);
-      renderStep2();
+      const rotated = await rotateDataUrl90(currentUrl);
+      await PhotoStore.savePhoto(rep.id, rotated);
+      showVerifyPhotoForReport(rep);
     } catch {}
   });
 
@@ -1724,7 +1829,7 @@
     if (highWarnings.length > 0) {
       const summary = highWarnings.slice(0, 3).map((w) => `・${w.message}`).join('\n');
       const ok = confirm(
-        `【確認】おかしな日本語や出席⇔欠席の取り違え・誤認識の疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
+        `【確認】おかしな日本語や学年コピー・誤認識の疑いがある箇所が残っています：\n\n${summary}\n\n左側の原本と見比べて問題ないことを本当に確認しましたか？`
       );
       if (!ok) return;
     }
@@ -1850,6 +1955,7 @@
     state.stagedDocs = [];
     state.selectedStagedId = null;
     state.reports.forEach((r) => { r.imageDataUrl = ''; });
+    await PhotoStore.clearAllPhotos();
     await fetch(`${Config.API_BASE}/api/inbox`, { method: 'DELETE' }).catch(() => {});
     const m = byId('purgeModal');
     if (m) m.classList.remove('open');
